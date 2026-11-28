@@ -1,0 +1,66 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---------- PyInstaller / 构建产物 ----------
+build/
+dist/
+*.spec
+_build.log
+build.ps1.lock
+
+# ---------- 安装包与站点（体积大，改走 GitHub Releases）----------
+site/download/*.exe
+site/download/*.zip
+site/download/*.msi
+_p*/
+*.exe
+
+# 例外：安装器里没有需要保留的可执行文件。若将来加入，逐条白名单：
+# !installer/xxx.exe
+
+# ---------- 本地运行时依赖（surge CLI 等）----------
+_host/
+node_modules/
+
+# ---------- 内部资料 / 凭据，绝不提交 ----------
+部署说明.txt
+deploy-mirrors.ps1
+.netrc
+.secrets
+*.token
+secrets.*
+*.pem
+*.key
+
+# ---------- 本地开发辅助（写死了本机绝对路径，不适合分发）----------
+_run_dev.cmd
+_i18n_check.js
+_ui.ps1
+_win.ps1
+bump-site.js
+make-chunks.js
+make_manual.py
+icon.old.ico
+
+# ---------- 临时文件 ----------
+_t.*
+_tmp*
+~$*
+*.tmp
+*.bak
+*.old
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---------- 编辑器 ----------
+.vscode/
+.idea/
+*.swp

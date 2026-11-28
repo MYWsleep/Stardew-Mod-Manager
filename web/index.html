@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>星露谷物语 Mod 管理器</title>
+<link rel="stylesheet" href="style.css?v=203" />
+  <link rel="stylesheet" href="v2.css?v=203" />
+</head>
+<body>
+<div class="app">
+
+  <!-- ============ 侧边栏 ============ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <img src="assets/icon.png?v=1" width="38" height="38" alt="">
+      </div>
+      <div class="brand-text">
+        <strong>Mod 管理器</strong>
+        <span>Stardew Valley</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-view="mods">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h18"/></svg>
+        <span>我的 Mod</span>
+        <em id="nav-mod-count">0</em>
+      </button>
+      <button class="nav-item" data-view="browse">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <span>浏览 Mod</span>
+      </button>
+      <button class="nav-item" data-view="downloads">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+        <span>下载</span>
+        <em id="nav-dl-count">0</em>
+      </button>
+      <button class="nav-item" data-view="settings">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>设置</span>
+      </button>
+
+      <div class="nav-sep" data-v2="1"><span>进阶</span></div>
+
+      <button class="nav-item" data-view="instances" data-v2="1">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+        <span>实例</span>
+        <em id="nav-inst-count">0</em>
+      </button>
+      <button class="nav-item" data-view="packs" data-v2="1">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8"/><path d="M2 4h20v4H2z"/><path d="M10 12h4"/></svg>
+        <span>整合包</span>
+      </button>
+      <button class="nav-item" data-view="health" data-v2="1">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+        <span>体检</span>
+        <em id="nav-health-count">0</em>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="game-chip" id="game-chip">
+        <span class="dot" id="game-dot"></span>
+        <span id="game-chip-text">检测中…</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ 主区域 ============ -->
+  <main class="main">
+
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="view-title">我的 Mod</h1>
+        <p id="view-sub">管理已安装的模组</p>
+      </div>
+      <div class="topbar-right">
+        <div class="search" id="search-wrap">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="search-input" type="text" placeholder="搜索已安装的 Mod…" autocomplete="off" />
+        </div>
+        <div class="seg" id="view-toggle" title="切换视图">
+          <button class="seg-btn active" id="vm-grid" aria-label="网格视图">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </button>
+          <button class="seg-btn" id="vm-list" aria-label="列表视图">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg>
+          </button>
+        </div>
+        <button class="btn ghost" id="btn-install-zip">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          安装 ZIP
+        </button>
+        <button class="btn primary" id="btn-refresh">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <!-- ---- 视图：我的 Mod ---- -->
+    <section class="view active" id="view-mods">
+      <div class="prereq" id="smapi-prereq"></div>
+
+      <div class="stats" id="stats-row">
+        <div class="stat"><span class="stat-num" id="st-enabled">–</span><span class="stat-label">已启用</span></div>
+        <div class="stat"><span class="stat-num" id="st-disabled">–</span><span class="stat-label">已禁用</span></div>
+        <div class="stat"><span class="stat-num" id="st-total">–</span><span class="stat-label">总数</span></div>
+        <div class="stat warn"><span class="stat-num" id="st-issues">–</span><span class="stat-label">需处理</span></div>
+      </div>
+
+      <div class="upd-banner" id="upd-banner" hidden></div>
+
+      <div class="alert-list" id="alert-list"></div>
+
+      <div class="mod-grid" id="mod-grid"></div>
+      <div class="empty" id="mods-empty" hidden>
+        <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7L12 12l8.7-5"/><path d="M12 22V12"/></svg>
+        <h3>还没有安装任何 Mod</h3>
+        <p>去「浏览 Mod」找点好玩的，或者直接拖入 zip 文件</p>
+      </div>
+    </section>
+
+    <!-- ---- 视图：浏览 Mod ---- -->
+    <section class="view" id="view-browse">
+      <div class="subbar">
+        <div class="subbar-left">
+          <div class="src-tabs" id="browse-src">
+            <button class="src-tab active" data-src="nexus" title="从 Nexus Mods 搜索"><span class="src-dot"></span>Nexus</button>
+            <button class="src-tab" data-src="curseforge" title="从 CurseForge 搜索"><span class="src-dot"></span>CurseForge</button>
+          </div>
+          <div class="tabs" id="browse-sort">
+            <button class="tab active" data-sort="downloads">最热门</button>
+            <button class="tab" data-sort="endorsements">最多推荐</button>
+            <button class="tab" data-sort="updated">最近更新</button>
+            <button class="tab" data-sort="new">最新发布</button>
+          </div>
+        </div>
+        <div class="browse-right">
+          <div class="search nexus-search-wrap">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="nexus-search" type="text" placeholder="搜索模组（用英文关键词，如 fishing）" autocomplete="off" />
+          </div>
+        </div>
+      </div>
+      <div class="cat-bar" id="cat-bar"></div>
+      <div class="browse-info" id="browse-info"></div>
+      <div class="nexus-grid" id="nexus-grid"></div>
+      <div class="empty" id="nexus-empty" hidden>
+        <h3 id="nexus-empty-title">加载中…</h3>
+        <p id="nexus-empty-text"></p>
+      </div>
+      <div class="load-more-wrap" id="load-more-wrap" hidden>
+        <button class="btn ghost" id="btn-load-more">加载更多</button>
+      </div>
+    </section>
+
+    <!-- ---- 视图：下载 ---- -->
+    <section class="view" id="view-downloads">
+      <div class="dl-tools">
+        <button class="btn ghost sm" id="btn-nexus-login">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14L21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+          登录 Nexus
+        </button>
+        <button class="btn ghost sm" id="btn-grab">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+          重新抓取
+        </button>
+        <button class="btn ghost sm" id="btn-check-upd">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+          检查更新
+        </button>
+        <span class="dl-win-status" id="dl-win-status">下载全部在后台完成</span>
+      </div>
+      <div class="upd-panel" id="upd-panel" hidden></div>
+      <div class="dl-summary" id="dl-summary"></div>
+      <div class="dl-list" id="dl-list"></div>
+      <div class="empty" id="dl-empty">
+        <svg viewBox="0 0 24 24" width="46" height="46" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+        <h3>还没有下载任务</h3>
+        <p>去「浏览 Mod」挑个模组点「安装」，剩下交给程序</p>
+      </div>
+      <div class="dl-foot" id="dl-foot" hidden>
+        <button class="btn ghost sm" id="btn-clear-finished">清除已完成</button>
+      </div>
+    </section>
+
+    <!-- ---- 视图：设置 ---- -->
+    <section class="view" id="view-settings">
+      <div class="settings-wrap">
+
+        <section class="set-sec">
+          <header class="set-h"><span>游戏</span><em>先认出游戏装在哪</em></header>
+          <div class="set-body">
+            <div class="card set-card">
+              <h3>游戏目录</h3>
+              <div class="row"><input class="input" id="set-game-path" type="text" readonly placeholder="未设置" /><button class="btn ghost" id="btn-choose-path">选择…</button></div>
+              <div class="set-kv"><span>判定条件</span><b>目录里有 Stardew Valley.exe</b></div>
+              <div class="row tight"><button class="btn ghost sm" id="btn-auto-detect">自动检测</button><button class="btn ghost sm" id="btn-open-mods">打开 Mods 文件夹</button></div>
+            </div>
+            <div class="card set-card">
+              <h3>语言 / Language</h3>
+              <p class="hint">切换后整个界面立即跟着变，选择会被记住</p>
+              <div class="lang-seg" id="lang-seg" role="group" aria-label="Language">
+                <button type="button" class="lang-opt" data-lang="zh-CN">简体中文</button>
+                <button type="button" class="lang-opt" data-lang="en">English</button>
+              </div>
+              <div class="set-kv"><span>生效范围</span><b>界面文案、按钮、提示</b></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-sec">
+          <header class="set-h"><span>账号凭据</span><em>两个站各填各的，不通用</em></header>
+          <div class="set-body">
+            <div class="card set-card key-card">
+              <h3><i class="src-dot nx"></i>Nexus Mods API Key</h3>
+              <p class="hint">生成页：<a href="#" id="lnk-apikey">nexusmods.com → My account → API</a>（页面最下面）</p>
+              <div class="row"><input class="input" id="set-api-key" type="password" placeholder="粘贴 API Key…" /><button class="btn primary" id="btn-save-key">保存并验证</button></div>
+              <div class="key-status" id="key-status"></div>
+            </div>
+            <div class="card set-card key-card">
+              <h3><i class="src-dot cf"></i>CurseForge API Key</h3>
+              <p class="hint">免费申请：<a href="#" id="lnk-cf-key">console.curseforge.com</a> → API Keys → 新建（填 Key 后浏览页才出结果）</p>
+              <div class="row"><input class="input" id="set-cf-key" type="password" placeholder="粘贴 CurseForge API Key…" /><button class="btn primary" id="btn-save-cf-key">保存并验证</button></div>
+              <div class="key-status" id="cf-key-status"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-sec">
+          <header class="set-h"><span>组件</span><em>SMAPI 与离线翻译</em></header>
+          <div class="set-body">
+            <div class="card set-card">
+              <h3>SMAPI 状态</h3>
+              <div class="smapi-box">
+                <div class="smapi-row"><span>安装状态</span><b id="smapi-installed">–</b></div>
+                <div class="smapi-row"><span>当前版本</span><b id="smapi-version">–</b></div>
+                <div class="smapi-row"><span>最新版本</span><b id="smapi-latest">–</b></div>
+                <div class="smapi-row"><span>安装位置</span><b id="smapi-path" class="path-val">–</b></div>
+              </div>
+              <p class="smapi-hint">SMAPI 装在游戏根目录，不在 Mods 列表里 —— 「我的 Mod」看不到它，也删不掉。要卸掉用下面的按钮。</p>
+              <div class="row tight"><button class="btn ghost sm" id="btn-smapi-check">检查更新</button><button class="btn ghost sm" id="btn-smapi-download">打开下载页</button><button class="btn ghost sm" id="btn-smapi-uninstall">卸载 SMAPI</button></div>
+            </div>
+            <div class="card set-card">
+              <h3>翻译引擎</h3>
+              <div class="smapi-box">
+                <div class="smapi-row"><span>当前引擎</span><b id="tr-engine">–</b></div>
+                <div class="smapi-row"><span>离线模型</span><b id="tr-model">–</b></div>
+              </div>
+              <p class="smapi-hint">离线模型在本机运行，不联网、没有每日额度，下载一次永久可用。</p>
+              <div class="tr-track" id="tr-track" hidden><div class="tr-fill" id="tr-fill"></div></div>
+              <div class="key-status" id="tr-state"></div>
+              <div class="row tight"><button class="btn primary sm" id="btn-tr-dl">下载离线模型</button><button class="btn ghost sm" id="btn-tr-cache">清空翻译缓存</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-sec">
+          <header class="set-h"><span>安装与删除</span><em>默认值一般不用改</em></header>
+          <div class="set-body one">
+            <div class="card set-card narrow">
+              <div class="set-switches">
+                <label class="switch-row"><span>安装前自动备份同名 Mod<em>同名的旧版本会挪进 Mods.backup，随时能翻回来</em></span><input type="checkbox" id="set-auto-backup" checked /></label>
+                <label class="switch-row"><span>删除时移入备份而不是彻底删除<em>关掉之后删除不可撤销</em></span><input type="checkbox" id="set-confirm-delete" checked /></label>
+              </div>
+              <div class="row tight"><button class="btn ghost sm" id="btn-open-backup">打开备份文件夹</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="set-sec">
+          <header class="set-h"><span>关于</span></header>
+          <div class="set-body one">
+            <div class="card set-card about-card">
+              <div class="about-hero">
+                <div class="about-mark">🌾</div>
+                <div class="about-id"><b>星露谷物语 Mod 管理器</b><span>个人独立开发 · 完全免费</span></div>
+                <span class="about-ver" id="about-version">–</span>
+              </div>
+              <div class="about-rows">
+                <div class="set-kv"><span>开发者</span><b class="about-dev">MYW</b></div>
+                <div class="set-kv"><span>构建日期</span><b id="about-build">–</b></div>
+                <div class="set-kv"><span>数据去向</span><b>仅本机 · 无遥测</b></div>
+              </div>
+              <p class="smapi-hint">本软件为个人独立开发作品，与 ConcernedApe、Stardew Valley 官方及 Nexus Mods 无隶属、代理或授权关系。模组版权归各作者所有。</p>
+              <div class="row tight"><button class="btn ghost sm" id="btn-show-disclaimer">查看免责声明</button><button class="btn ghost sm" id="btn-open-guide">使用说明</button></div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </section>
+
+    <!-- ===== 以下四个视图由 v2.js 填充 ===== -->
+    <section class="view" id="view-instances" data-v2="1">
+      <div id="v2-instances"></div>
+    </section>
+    <section class="view" id="view-packs" data-v2="1">
+      <div id="v2-packs"></div>
+    </section>
+    <section class="view" id="view-health" data-v2="1">
+      <div id="v2-health"></div>
+    </section>
+
+  </main>
+</div>
+
+<!-- 详情抽屉 -->
+<div class="drawer-mask" id="drawer-mask" hidden></div>
+<aside class="drawer" id="drawer" hidden>
+  <button class="drawer-close" id="drawer-close">×</button>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<!-- 进度条 -->
+<div class="taskbar" id="taskbar" hidden>
+  <div class="taskbar-inner">
+    <span id="task-label">下载中…</span>
+    <div class="progress"><div class="progress-fill" id="task-fill"></div></div>
+    <span id="task-pct">0%</span>
+    <button class="task-cancel" id="task-cancel" hidden>取消</button>
+  </div>
+</div>
+
+<div class="tr-note" id="tr-note" hidden>在线翻译额度用完了 —— 到「设置 → 翻译引擎」下载离线模型，之后就能一直翻</div>
+<div class="toasts" id="toasts"></div>
+<div class="boot" id="boot">
+  <div class="boot-inner">
+    <div class="boot-logo">🌾</div>
+    <div class="boot-text">正在唤醒 Mod 管理器…</div>
+  </div>
+</div>
+
+<!-- 启动免责声明 -->
+<div class="disc-mask" id="disc-mask" hidden>
+  <div class="disc" role="dialog" aria-modal="true" aria-labelledby="disc-title">
+    <div class="disc-glow"></div>
+    <div class="disc-head">
+      <span class="disc-badge">免责声明 · 首次启动须阅读</span>
+      <h3 id="disc-title">星露谷物语 Mod 管理器</h3>
+      <p class="disc-sub">独立开发者声明 · 开发者 <b>MYW</b></p>
+    </div>
+    <div class="disc-body" id="disc-body"></div>
+    <div class="disc-foot">
+      <span class="disc-tip" id="disc-tip">正在准备条款…</span>
+      <button class="btn primary disc-ok" id="disc-ok" disabled>我已知晓</button>
+    </div>
+  </div>
+</div>
+
+<!-- 关于 · 免责声明（独立窗口） -->
+<div class="gm-mask" id="disc2-mask" hidden>
+  <div class="gm" role="dialog" aria-modal="true" aria-labelledby="disc2-title">
+    <div class="gm-glow"></div>
+    <div class="gm-head">
+      <span class="gm-badge">免责声明</span>
+      <h3 id="disc2-title">独立开发者声明</h3>
+      <p class="gm-sub">星露谷物语 Mod 管理器 · 开发者 MYW</p>
+    </div>
+    <div class="gm-body" id="disc2-body"></div>
+    <div class="gm-foot"><span class="gm-tip">点击空白处或按 Esc 关闭</span></div>
+  </div>
+</div>
+
+<!-- 关于 · 内置使用说明 -->
+<div class="gm-mask" id="guide2-mask" hidden>
+  <div class="gm gm-wide" role="dialog" aria-modal="true" aria-labelledby="guide2-title">
+    <div class="gm-glow"></div>
+    <div class="gm-head">
+      <span class="gm-badge">使用说明</span>
+      <h3 id="guide2-title">内置使用说明</h3>
+      <p class="gm-sub">不会离开程序，也不依赖任何外部文件</p>
+    </div>
+    <div class="gm-body" id="guide2-body"></div>
+    <div class="gm-foot"><span class="gm-tip">点击空白处或按 Esc 关闭</span></div>
+  </div>
+</div>
+
+<script src="i18n.js?v=203"></script>
+<script src="app.js?v=203"></script>
+<script src="v2.js?v=203"></script>
+</body>
+</html>

@@ -1,0 +1,280 @@
+/* v2 增量界面：实例 / 整合包 / 体检 / CurseForge
+   只补 style.css 里没有的东西，配色沿用 :root 里的变量。 */
+
+.nav-sep {
+  display: flex; align-items: center; gap: 8px;
+  margin: 14px 10px 6px; color: var(--text-mute);
+  font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+}
+.nav-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+/* ---- 通用块 ---- */
+.v2-stack { display: flex; flex-direction: column; gap: 14px; }
+.v2-card {
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+}
+.v2-card h3 {
+  margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--text);
+  display: flex; align-items: center; gap: 8px;
+}
+.v2-card .v2-sub { margin: 0 0 12px; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
+.v2-card .v2-sub code {
+  background: rgba(232,180,92,.10); color: var(--gold);
+  padding: 1px 5px; border-radius: 5px; font-size: 11px;
+}
+
+.v2-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.v2-form .input { flex: 1 1 220px; min-width: 160px; }
+.v2-form label.v2-check {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-dim); cursor: pointer; user-select: none;
+}
+.v2-form label.v2-check input { accent-color: var(--gold); }
+
+/* ---- 列表行 ---- */
+.v2-list { display: flex; flex-direction: column; gap: 8px; }
+.v2-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  transition: border-color .15s var(--ease), background .15s var(--ease);
+}
+.v2-row:hover { border-color: var(--line-strong); }
+.v2-row.is-active { border-color: rgba(232,180,92,.45); background: rgba(232,180,92,.06); }
+.v2-row .v2-grow { flex: 1; min-width: 0; }
+.v2-row .v2-name {
+  font-size: 13px; color: var(--text); font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.v2-row .v2-meta {
+  font-size: 11px; color: var(--text-mute); margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.v2-row .v2-acts { display: flex; gap: 6px; flex-shrink: 0; }
+
+/* ---- 徽标 ---- */
+.badge.warn { background: rgba(232,180,92,.14); color: var(--gold); border-color: rgba(232,180,92,.28); }
+.badge.info { background: rgba(110,168,216,.14); color: var(--blue); border-color: rgba(110,168,216,.28); }
+.badge.err  { background: rgba(224,101,92,.14); color: var(--red); border-color: rgba(224,101,92,.28); }
+
+/* ---- 统计块 ---- */
+.v2-stats { display: flex; flex-wrap: wrap; gap: 10px; }
+.v2-stat {
+  flex: 1 1 110px; padding: 11px 13px;
+  background: var(--bg-2); border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.v2-stat .v2-k { font-size: 11px; color: var(--text-mute); }
+.v2-stat .v2-v { font-size: 19px; font-weight: 600; color: var(--text); margin-top: 3px; }
+.v2-stat.bad .v2-v { color: var(--red); }
+.v2-stat.warn .v2-v { color: var(--gold); }
+.v2-stat.good .v2-v { color: var(--green); }
+
+/* ---- 体检条目 ---- */
+.v2-issue {
+  display: flex; gap: 11px; align-items: flex-start;
+  padding: 11px 13px; border-radius: var(--radius-sm);
+  background: var(--bg-2); border: 1px solid var(--line);
+  border-left-width: 3px;
+}
+.v2-issue.sev-error { border-left-color: var(--red); }
+.v2-issue.sev-warn  { border-left-color: var(--gold); }
+.v2-issue.sev-info  { border-left-color: var(--blue); }
+.v2-issue .v2-issue-body { flex: 1; min-width: 0; }
+.v2-issue .v2-issue-title { font-size: 12.5px; color: var(--text); font-weight: 500; }
+.v2-issue .v2-issue-detail { font-size: 11.5px; color: var(--text-dim); margin-top: 3px; line-height: 1.6; word-break: break-word; }
+.v2-issue .v2-issue-folders { font-size: 11px; color: var(--text-mute); margin-top: 4px; }
+
+/* ---- 健康度圆环（纯 CSS） ---- */
+.v2-health-head { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.v2-ring {
+  width: 66px; height: 66px; border-radius: 50%; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: conic-gradient(var(--gold) calc(var(--p, 100) * 1%), rgba(255,255,255,.06) 0);
+}
+.v2-ring > span {
+  width: 52px; height: 52px; border-radius: 50%;
+  background: var(--bg-1); display: grid; place-items: center;
+  font-size: 16px; font-weight: 600; color: var(--text);
+}
+.v2-ring.good { background: conic-gradient(var(--green) calc(var(--p, 100) * 1%), rgba(255,255,255,.06) 0); }
+.v2-ring.bad { background: conic-gradient(var(--red) calc(var(--p, 100) * 1%), rgba(255,255,255,.06) 0); }
+
+/* ---- 整合包预览表 ---- */
+.v2-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.v2-table th, .v2-table td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+.v2-table th { color: var(--text-mute); font-weight: 500; font-size: 11px; }
+.v2-table td { color: var(--text-dim); }
+.v2-table tr:last-child td { border-bottom: none; }
+.v2-table .v2-st-installed { color: var(--green); }
+.v2-table .v2-st-outdated { color: var(--gold); }
+.v2-table .v2-st-missing { color: var(--red); }
+.v2-scroll { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+/* ---- 子进度条（下载队列用） ---- */
+.v2-subbar { margin-top: 6px; }
+.v2-subbar .v2-track { height: 3px; background: rgba(255,255,255,.07); border-radius: 2px; overflow: hidden; }
+.v2-subbar .v2-fill { height: 100%; background: var(--blue); border-radius: 2px; transition: width .25s var(--ease); }
+.v2-subbar .v2-subtext { font-size: 10.5px; color: var(--text-mute); margin-top: 3px; }
+
+/* ---- CurseForge 卡片网格 ---- */
+.v2-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.v2-mod {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; background: var(--bg-2);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.v2-mod .v2-mod-top { display: flex; gap: 10px; align-items: flex-start; }
+.v2-mod img { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; background: var(--bg-3); flex-shrink: 0; }
+.v2-mod .v2-mod-name { font-size: 13px; color: var(--text); font-weight: 500; line-height: 1.4; }
+.v2-mod .v2-mod-author { font-size: 11px; color: var(--text-mute); margin-top: 2px; }
+.v2-mod .v2-mod-sum {
+  font-size: 11.5px; color: var(--text-dim); line-height: 1.6;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.v2-mod .v2-mod-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+.v2-mod .v2-mod-foot .v2-dl { font-size: 11px; color: var(--text-mute); }
+
+.v2-hint {
+  font-size: 11.5px; color: var(--text-mute); line-height: 1.7;
+  padding: 10px 12px; background: rgba(255,255,255,.02);
+  border: 1px dashed var(--line); border-radius: var(--radius-sm);
+}
+.v2-hint b { color: var(--text-dim); font-weight: 500; }
+/* ---- 浏览页：搜索源切换 ---- */
+.subbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.src-tabs {
+  display: flex; gap: 3px; padding: 3px;
+  border-radius: 11px; background: rgba(255,255,255,.028);
+  border: 1px solid var(--line);
+}
+.src-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 13px; border-radius: 8px; border: 0; background: transparent;
+  color: var(--text-dim); font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: all .18s var(--ease);
+}
+.src-tab:hover { color: var(--text); background: rgba(255,255,255,.045); }
+.src-tab.active { background: rgba(232,180,92,.15); color: var(--gold); font-weight: 500; }
+.src-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .5; }
+.src-tab.active .src-dot { opacity: 1; }
+.src-tab[data-src="curseforge"] .src-dot { background: #f16436; }
+.src-tab[data-src="nexus"] .src-dot { background: #da8e35; }
+
+/* CF 模式下分类条换行排布 */
+.cat-bar.cf-cats { flex-wrap: wrap; }
+
+/* ---- 浏览页 CurseForge 卡片 ---- */
+.nexus-card.cf-card { min-height: 210px; }
+.cf-head { display: flex; gap: 10px; padding: 13px 14px 0; align-items: flex-start; }
+.cf-logo {
+  width: 42px; height: 42px; flex: none; border-radius: 9px;
+  object-fit: cover; background: var(--bg-3); border: 1px solid var(--line);
+}
+.cf-titles { min-width: 0; flex: 1; }
+.cf-titles .nexus-title { margin-bottom: 3px; }
+.cf-author { font-size: 11px; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-card .nexus-sum { min-height: 34px; }
+.cf-acts { margin-left: auto; display: flex; gap: 6px; }
+.cf-card .btn.sm { height: 26px; padding: 0 10px; font-size: 11.5px; }
+.cf-slot:empty { display: none; }
+.cf-loading { font-size: 11.5px; color: var(--text-mute); padding: 8px 0 2px; }
+.cf-file {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 0; border-top: 1px solid var(--line);
+}
+.cf-file-main { min-width: 0; flex: 1; }
+.cf-file-name { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cf-file-meta { font-size: 10.5px; color: var(--text-mute); margin-top: 1px; }
+
+/* ================= 设置页重排 ================= */
+
+.settings-wrap { display: flex; flex-direction: column; gap: 26px; max-width: 1060px; }
+.set-sec { display: flex; flex-direction: column; gap: 10px; }
+
+.set-h {
+  display: flex; align-items: baseline; gap: 10px; padding-left: 11px; position: relative;
+  font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--text);
+}
+.set-h::before {
+  content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 13px; border-radius: 2px;
+  background: linear-gradient(180deg, var(--gold), var(--gold-deep));
+}
+.set-h em { font-style: normal; font-size: 11.5px; font-weight: 400; letter-spacing: 0; color: var(--text-mute); }
+
+.set-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+.set-body.one { grid-template-columns: 1fr; }
+
+.set-card { padding: 16px 18px; }
+.set-card h3 { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; }
+.set-card .hint { margin-bottom: 11px; }
+
+.key-card { display: flex; flex-direction: column; }
+.key-card .key-status { margin-top: auto; padding-top: 10px; min-height: 18px; }
+
+.src-dot.nx { background: #da8e35; opacity: 1; }
+.src-dot.cf { background: #f16436; opacity: 1; }
+.set-card h3 .src-dot { width: 7px; height: 7px; flex: none; }
+
+.set-kv {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  margin-top: 10px; padding: 7px 0; font-size: 12px; color: var(--text-mute);
+  border-top: 1px dashed var(--line);
+}
+.set-kv b { color: var(--text-dim); font-weight: 450; text-align: right; }
+
+.set-card .smapi-box { gap: 0; margin-bottom: 10px; }
+.set-card .smapi-row { padding: 7px 0; border-bottom: 1px dashed var(--line); }
+.set-card .smapi-row:last-child { border-bottom: 0; }
+.set-card .smapi-row > span { color: var(--text-mute); }
+.set-card .smapi-hint { margin: 0 0 4px; }
+
+.set-switches { display: flex; flex-direction: column; }
+.set-card .switch-row { padding: 11px 0; border-bottom: 1px dashed var(--line); }
+.set-card .switch-row:first-child { padding-top: 2px; }
+.set-card .switch-row:last-of-type { border-bottom: 0; padding-bottom: 4px; }
+.switch-row > span { display: flex; flex-direction: column; gap: 3px; }
+.switch-row > span em { font-style: normal; font-size: 11px; color: var(--text-mute); opacity: .85; }
+
+.about-card { display: flex; flex-direction: column; }
+.about-card .about-hero { align-items: center; margin: 0 0 12px; }
+.about-ver {
+  margin-left: auto; font-size: 11px; padding: 3px 9px; border-radius: 20px;
+  color: var(--gold); background: rgba(232,180,92,.10);
+  border: 1px solid rgba(232,180,92,.22); font-variant-numeric: tabular-nums;
+}
+.about-rows { display: flex; flex-direction: column; }
+.about-rows .set-kv:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.about-card .smapi-hint { margin: 12px 0 0; }
+
+@media (max-width: 780px) {
+  .set-body { grid-template-columns: 1fr; }
+}
+
+/* 细则：设置卡里的说明去掉金框，只留一道细线 */
+.set-card .smapi-hint {
+  background: none; border: 0; border-left: 1px solid var(--line-strong);
+  border-radius: 0; padding: 1px 0 1px 10px; margin: 9px 0 10px;
+  font-size: 11.5px; line-height: 1.68; color: var(--text-mute);
+}
+
+/* 关于卡：三项信息横排 */
+.about-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; margin: 0; }
+.about-rows .set-kv {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  margin: 0; padding: 9px 0 2px; border-top: 1px dashed var(--line);
+}
+.about-rows .set-kv b { text-align: left; color: var(--text); font-size: 12.5px; }
+
+/* 开关卡不必拉满整行 */
+.set-card.narrow { max-width: 800px; }
+
+@media (max-width: 720px) {
+  .about-rows { grid-template-columns: 1fr; }
+}

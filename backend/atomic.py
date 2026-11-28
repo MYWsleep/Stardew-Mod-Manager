@@ -1,0 +1,152 @@
+"""原子文件操作。
+
+借鉴 SVL 的 AtomicFileWriter：任何写入都先落到临时文件、fsync、再 rename 覆盖。
+中途崩溃（断电、进程被杀）只会留下一个 .tmp，目标文件要么是旧的完整内容，要么是新的
+完整内容，不会出现"写了一半的 config.json"这种把用户配置搞坏的情况。
+
+目录替换比文件麻烦：Windows 上不能 rename 到已存在的目录，所以是
+「拷到 .part → 旧目录改名 .old → .part 改名目标 → 删 .old」，失败时回滚。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+
+# --------------------------- 文件 ---------------------------
+def write_bytes(path: str | Path, data: bytes) -> Path:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix="." + p.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return p
+
+
+def write_text(path: str | Path, text: str, encoding: str = "utf-8") -> Path:
+    return write_bytes(path, text.encode(encoding))
+
+
+def write_json(path: str | Path, data: Any, *, indent: int = 2) -> Path:
+    return write_text(
+        path,
+        json.dumps(data, ensure_ascii=False, indent=indent, sort_keys=False),
+    )
+
+
+def read_json(path: str | Path, default: Any = None) -> Any:
+    """读 JSON；文件不存在或者坏掉都返回 default，不抛异常。"""
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return default
+    try:
+        return json.loads(raw)
+    except Exception:
+        # 被写坏的情况：留个副本方便排查，然后当没有
+        try:
+            Path(path).with_suffix(Path(path).suffix + ".broken").write_bytes(
+                Path(path).read_bytes()
+            )
+        except Exception:
+            pass
+        return default
+
+
+# --------------------------- 目录 ---------------------------
+def _unique_side(p: Path, tag: str) -> Path:
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    cand = p.parent / f"{p.name}.{tag}.{stamp}"
+    i = 2
+    while cand.exists():
+        cand = p.parent / f"{p.name}.{tag}.{stamp}_{i}"
+        i += 1
+    return cand
+
+
+def copy_tree_atomic(src: str | Path, dst: str | Path) -> Path:
+    """把 src 目录完整拷到 dst；dst 已存在则整体替换（先 .old 再删）。"""
+    s, d = Path(src), Path(dst)
+    if not s.is_dir():
+        raise NotADirectoryError(str(s))
+    d.parent.mkdir(parents=True, exist_ok=True)
+    staging = _unique_side(d, "part")
+    try:
+        shutil.copytree(s, staging)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    old: Path | None = None
+    if d.exists():
+        old = _unique_side(d, "old")
+        try:
+            os.replace(d, old)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    try:
+        os.replace(staging, d)
+    except OSError:
+        # 回滚：把旧的换回去
+        if old is not None:
+            try:
+                os.replace(old, d)
+            except OSError:
+                pass
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if old is not None:
+        shutil.rmtree(old, ignore_errors=True)
+    return d
+
+
+def remove_tree(path: str | Path) -> bool:
+    """删目录，只读文件也能删掉（Windows 上常见）。返回是否真的没了。"""
+    p = Path(path)
+    if not p.exists():
+        return True
+    shutil.rmtree(p, ignore_errors=True)
+    if p.exists():
+        # 去掉只读属性再试一次
+        try:
+            for root, dirs, files in os.walk(p):
+                for name in files:
+                    try:
+                        os.chmod(os.path.join(root, name), 0o666)
+                    except OSError:
+                        pass
+            shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+    return not p.exists()
+
+
+def move_into(src: str | Path, dst_dir: str | Path, *, suffix: str = "") -> Path:
+    """把 src 移进 dst_dir（同名时自动加序号）。返回新路径。"""
+    s = Path(src)
+    d = Path(dst_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    name = s.name + suffix
+    target = d / name
+    i = 2
+    while target.exists():
+        target = d / f"{name} ({i})"
+        i += 1
+    shutil.move(str(s), str(target))
+    return target
