@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用说明 / User guide
+    url: https://github.com/MYWsleep/StardewModManager/blob/main/docs/GUIDE.md
+    about: 装不上、mod 不生效、多实例怎么用 —— 大部分问题这里面有答案，先看一遍。
+  - name: 官网与下载 / Website
+    url: https://stardew-mod-installer.surge.sh
+    about: 最新安装包、更新日志、完整免责声明。
+  - name: 源码与构建 / Source
+    url: https://github.com/MYWsleep/StardewModManager
+    about: 想自己改、自己编译，从这里开始。

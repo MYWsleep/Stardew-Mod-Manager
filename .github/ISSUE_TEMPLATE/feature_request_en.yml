@@ -1,0 +1,48 @@
+name: Feature request
+description: Something the manager does not do, or does badly
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describing the problem you are stuck with is far more useful than describing the feature you want — the same problem often has a simpler fix.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve
+      description: Which step of your current workflow hurts? Be concrete, not just "would be nicer".
+      placeholder: Updating 40 mods means clicking each one, then confirming conflicts one by one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How you work around it today
+      description: Editing files by hand, using another tool, or just giving up — all count. It shows how much this hurts.
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
+      description: Where it goes in the UI, what the button says, what happens when you click it. Rough is fine.
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Blast radius
+      description: Does it touch saves or the mods folder? Does it need network access?
+      placeholder: Just batch checkboxes in the UI, no file changes
+
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you implement it yourself
+      description: If yes, say so — I can point you at the right modules first.
+      options:
+        - Yes, happy to open a PR
+        - Yes, but I would need guidance
+        - No, just suggesting
+        - Not sure

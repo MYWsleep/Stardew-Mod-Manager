@@ -1,0 +1,91 @@
+name: 报告问题
+description: 装不上、闪退、界面不对、mod 不生效
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。下面每一项都尽量填 —— **缺版本号或缺报错原文，基本没法复现，issue 会被关掉**。
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 出了什么问题
+      description: 你在做什么操作，看到了什么。一两句说清即可。
+      placeholder: 在浏览页点「装最新」，进度条卡在 30% 不动，十分钟后提示超时。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开软件开始，写到问题出现为止。
+      value: |
+        1. 打开管理器，进入
+        2. 点击
+        3. 然后看到
+      render: markdown
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: 管理器版本
+      description: 在「设置 → 关于」里能看到，形如 2.0.3。
+      placeholder: 2.0.3
+    validations:
+      required: true
+
+  - type: input
+    id: game_version
+    attributes:
+      label: 游戏版本 + SMAPI 版本
+      description: 游戏版本在标题界面右下角，「设置 → 组件 → SMAPI 状态」能看到 SMAPI 版本。两个都要。
+      placeholder: 游戏 1.6.15 / SMAPI 4.1.10
+    validations:
+      required: true
+
+  - type: dropdown
+    id: launched_via_app
+    attributes:
+      label: 是从事管理器里点「启动」的吗
+      description: 多实例功能依赖这个 —— 直接双击游戏图标走的是默认 Mods 目录，行为完全不同。
+      options:
+        - 是，从管理器启动的
+        - 不是，直接双击的游戏图标
+        - 没有装 SMAPI
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: mod_count
+    attributes:
+      label: 装了多少个 mod
+      description: 大概数量就行，「我的 Mod」页右上角能看到。
+      placeholder: 约 45 个
+
+  - type: textarea
+    id: health
+    attributes:
+      label: 体检结果
+      description: 点「体检」→「深度扫描」，把问题清单里的文字复制过来。没有报错就写「全部通过」。
+      render: text
+
+  - type: textarea
+    id: error
+    attributes:
+      label: 报错信息
+      description: "**粘贴文字，不要截图。** 报错原文能被搜索到，截图不能。有多长贴多长，别只贴最后一行。"
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或其它补充
+      description: 界面问题建议截图；日志文件可以直接拖进这个框上传。

@@ -1,0 +1,48 @@
+name: 功能建议
+description: 想要一个现在没有的功能，或者现有功能不好用
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先说清楚要解决什么问题，比说清楚要什么功能有用得多 —— 同一个问题往往有更简单的解法。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 现在的流程里哪一步让你难受？说具体的场景，不要只说「希望更好用」。
+      placeholder: 每次更新 40 个 mod 要一个个点，点完还要挨个确认冲突。
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 现在你怎么绕过去的
+      description: 手动改文件、用别的软件、干脆放弃 —— 都算。这能说明问题有多疼。
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你想到的做法
+      description: 界面放哪、按钮叫什么、点了之后发生什么。不用想得太细。
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 影响范围
+      description: 这个改动会不会碰到别人的存档或 mod 目录？会不会需要联网？
+      placeholder: 只是界面上的批量勾选，不碰文件
+
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: 愿意自己动手实现吗
+      description: 愿意的话直接说，我可以先把相关模块的位置指出来。
+      options:
+        - 可以，愿意提 PR
+        - 可以，但需要指点
+        - 不了，只提建议
+        - 不确定

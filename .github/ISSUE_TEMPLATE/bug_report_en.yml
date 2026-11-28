@@ -1,0 +1,91 @@
+name: Report a bug
+description: Install failures, crashes, broken UI, mods not loading
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please fill in every field below — **without version numbers and the actual error text there is nothing to reproduce, and the issue will be closed.**
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong
+      description: What you were doing, and what you saw. One or two sentences is enough.
+      placeholder: Clicked "Install latest" on the browse page; the progress bar froze at 30% and it timed out after ten minutes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From launching the app to seeing the problem.
+      value: |
+        1. Open the manager and go to
+        2. Click
+        3. Then I see
+      render: markdown
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Manager version
+      description: Shown under Settings → About, e.g. 2.0.3.
+      placeholder: 2.0.3
+    validations:
+      required: true
+
+  - type: input
+    id: game_version
+    attributes:
+      label: Game version + SMAPI version
+      description: Game version is in the bottom-right of the title screen; SMAPI version is under Settings → Components → SMAPI status. Both, please.
+      placeholder: Game 1.6.15 / SMAPI 4.1.10
+    validations:
+      required: true
+
+  - type: dropdown
+    id: launched_via_app
+    attributes:
+      label: Did you launch the game from the manager?
+      description: Multi-instance mode depends on it — double-clicking the game icon uses the default Mods folder and behaves completely differently.
+      options:
+        - Yes, launched from the manager
+        - No, double-clicked the game icon
+        - SMAPI is not installed
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: mod_count
+    attributes:
+      label: How many mods are installed
+      description: Roughly is fine — shown in the top-right of the "My Mods" page.
+      placeholder: about 45
+
+  - type: textarea
+    id: health
+    attributes:
+      label: Health check output
+      description: Open "Health" → "Deep scan" and paste the issue list. Write "all clear" if it reports nothing.
+      render: text
+
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message
+      description: "**Paste text, not a screenshot.** Screenshots cannot be searched and cannot be quoted in a fix. Paste the whole thing, not just the last line."
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
+      description: Screenshots help for UI problems; log files can be dragged straight into this box.
