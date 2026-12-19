@@ -1,14 +1,20 @@
 """版本信息、开发者、免责声明与内置使用说明。"""
 from __future__ import annotations
 
-APP_VERSION = "2.0.7"
-BUILD_DATE = "2026-12-19"
+APP_VERSION = "2.0.8"
+BUILD_DATE = "2026-12-20"
 DEVELOPER = "MYW"
 APP_NAME_ZH = "星露谷物语 Mod 管理器"
 HOMEPAGE = "https://www.nexusmods.com/stardewvalley"
 
 # 更新记录：[(版本, 日期, [条目...])] —— 前端「关于」页直接用
 CHANGELOG = [
+    ("2.0.8", "2026-12-20", [
+        "新增：下载断点续传 —— 断网或关掉软件后，重新下载同一文件会从断点接着下，服务器不支持续传时自动从头下载",
+        "新增：新建实例可从现有实例复制，包括指向游戏目录 Mods 的默认实例",
+        "新增：整合包支持 CurseForge 来源；API Key 改经 Windows DPAPI 加密保存，旧版明文首次启动自动迁移成密文",
+        "改进：配置读取与体检结果加缓存；锁定 requirements.txt 依赖版本",
+    ]),
     ("2.0.7", "2026-12-19", [
         "改进：构建时排除未使用的 Pillow 与 cryptography，安装包和安装后占用明显减小，功能不变",
     ]),

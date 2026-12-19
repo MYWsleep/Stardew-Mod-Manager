@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>星露谷物语 Mod 管理器 v2.0.7 · 双源浏览 · 多实例 · 整合包</title>
+<title>星露谷物语 Mod 管理器 v2.0.8 · 双源浏览 · 多实例 · 整合包</title>
 <meta name="description" content="星露谷物语 Mod 管理器：Nexus Mods 与 CurseForge 双源浏览，一键下载安装到游戏目录，缺前置与同文件冲突一次查清，支持多实例与整合包，中英文界面随时切换，纯本地运行无遥测。" />
 <link rel="icon" href="assets/icon.png" />
 <style>
@@ -114,7 +114,7 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
 <header class="nav"><div class="wrap nav-in">
   <div class="brand"><div class="mark"><img src="assets/icon.png" alt="" /></div><div>星露谷物语 Mod 管理器<small>STARDEW VALLEY</small></div></div>
   <nav class="nav-links"><a href="#features">功能</a><a href="#shots">界面</a><a href="#guide">使用说明</a><a href="#disc">免责声明</a></nav>
-  <a class="btn btn-gold" href="#download">下载 v2.0.7</a>
+  <a class="btn btn-gold" href="#download">下载 v2.0.8</a>
 </div></header>
 
 <main class="wrap">
@@ -123,8 +123,8 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
   <span class="eyebrow">Stardew Valley Mod Manager</span>
   <h1>星露谷物语 Mod 管理器</h1>
   <p class="sub">在 Nexus Mods 与 CurseForge 两个站找模组，选中就装进游戏目录。缺前置、版本太旧、两个模组抢同一个文件，装完点一下体检全查清；一个游戏目录能同时挂好几套 Mods，整套还能打包发给朋友。纯本地运行，不收集任何数据。</p>
-  <div class="chips"><span class="chip">版本 <b>v2.0.7</b></span><span class="chip">Windows <b>x64</b></span><span class="chip">体积 <b>129.5 MB</b></span><span class="chip">安装程序 <b>一键安装</b></span><span class="chip">开发者 <b>MYW</b></span></div>
-  <div class="cta"><a class="btn btn-gold js-dl" href="download/StardewModManager-2.0.7-setup.exe">⬇ 下载 Windows 版</a><a class="btn btn-ghost" href="#guide">查看使用说明</a></div>
+  <div class="chips"><span class="chip">版本 <b>v2.0.8</b></span><span class="chip">Windows <b>x64</b></span><span class="chip">体积 <b>129.5 MB</b></span><span class="chip">安装程序 <b>一键安装</b></span><span class="chip">开发者 <b>MYW</b></span></div>
+  <div class="cta"><a class="btn btn-gold js-dl" href="download/StardewModManager-2.0.8-setup.exe">⬇ 下载 Windows 版</a><a class="btn btn-ghost" href="#guide">查看使用说明</a></div>
   <div class="stats">
     <div class="stat"><b>2 个源</b><span>Nexus / CurseForge 同页切换</span></div>
     <div class="stat"><b>3 路</b><span>并行下载，安装仍串行</span></div>
@@ -248,6 +248,7 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
 
       <h3 id="g13">十三、版本变更</h3>
       <ul>
+                <li><b>v2.0.8</b>　新增下载断点续传；新建实例可从现有实例（含默认实例）复制；整合包支持 CurseForge 来源，API Key 改经 Windows DPAPI 加密保存（旧版明文首次启动自动迁移）；配置读取与体检结果加缓存。</li>
                 <li><b>v2.0.7</b>　构建瘦身：打包时排除未使用的 Pillow 与 cryptography，安装包由 41.1 MB 降到 34.3 MB，安装后占用由 153.3 MB 降到 129.5 MB，功能不变。</li>
                 <li><b>v2.0.6</b>　更新已装 Mod 改为按 manifest 的 UniqueID 原位替换，不再留下「名称 (2)」重复文件夹；安装与更新全程原子写入，拷贝中途退出不会留下半个 Mod，旧版带时间戳进 Mods.backup。</li>
         <li><b>v2.0.5</b>　应用内检查更新默认仓库改为 MYWsleep/Stardew-Mod-Manager，设置 → 关于可直接检查、下载并重启更新；修复静默安装后不会自动重开的问题。</li>
@@ -292,16 +293,16 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
 
 <section id="download">
   <div class="band">
-    <div><h3>星露谷物语 Mod 管理器 v2.0.7</h3><p>Windows x64 · 34.3 MB · 安装程序：双击 <code>StardewModManager-2.0.7-setup.exe</code>，按提示装到 D 盘（可改），自动创建快捷方式</p></div>
-    <a class="btn btn-gold js-dl" href="download/StardewModManager-2.0.7-setup.exe">⬇ 立即下载 · 34.3 MB</a>
+    <div><h3>星露谷物语 Mod 管理器 v2.0.8</h3><p>Windows x64 · 34.3 MB · 安装程序：双击 <code>StardewModManager-2.0.7-setup.exe</code>，按提示装到 D 盘（可改），自动创建快捷方式</p></div>
+    <a class="btn btn-gold js-dl" href="download/StardewModManager-2.0.8-setup.exe">⬇ 立即下载 · 34.3 MB</a>
   </div>
-  <p class="dlnote">第一次运行安装程序时，Windows 可能弹出「Windows 已保护你的电脑」—— 点<b>「更多信息」→「仍要运行」</b>即可（个人作品没买数字签名证书，不是查出病毒）。<br>如果在<b>微信 / QQ 内置浏览器</b>里点，exe 更容易被拦 —— 请点右上角「…」→「在浏览器打开」再用 Chrome / Edge。<br>直链（可复制到下载工具）：<code>https://stardew-mod-installer.surge.sh/download/StardewModManager-2.0.7-setup.exe</code></p>
+  <p class="dlnote">第一次运行安装程序时，Windows 可能弹出「Windows 已保护你的电脑」—— 点<b>「更多信息」→「仍要运行」</b>即可（个人作品没买数字签名证书，不是查出病毒）。<br>如果在<b>微信 / QQ 内置浏览器</b>里点，exe 更容易被拦 —— 请点右上角「…」→「在浏览器打开」再用 Chrome / Edge。<br>直链（可复制到下载工具）：<code>https://stardew-mod-installer.surge.sh/download/StardewModManager-2.0.8-setup.exe</code></p>
   <p class="lede" style="font-size:13px">系统要求：Windows 10 / 11 64 位，需已通过 Steam 安装星露谷物语 1.6.x，并安装 SMAPI 4.x。首次运行会显示免责声明弹窗，5 秒后可确认。卸载：Windows「设置 → 应用」里找「星露谷物语 Mod 管理器」，或开始菜单里的卸载快捷方式。旧版 1.9.2 / 2.0.0 / 2.0.1 / 2.0.2 的安装包不再提供下载。</p>
 </section>
 
 </main>
 
-<footer class="wrap"><span>© 2025 MYW · 星露谷物语 Mod 管理器 v2.0.7 · 构建 2026-12-19</span><span>Stardew Valley 及相关素材版权归 ConcernedApe 所有 · 本工具为个人非商业作品</span></footer>
+<footer class="wrap"><span>© 2025 MYW · 星露谷物语 Mod 管理器 v2.0.8 · 构建 2026-12-20</span><span>Stardew Valley 及相关素材版权归 ConcernedApe 所有 · 本工具为个人非商业作品</span></footer>
 <script>
 (function(){
   Array.prototype.forEach.call(document.querySelectorAll(".js-dl"), function(a){

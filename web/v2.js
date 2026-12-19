@@ -8,7 +8,7 @@
   "use strict";
 
   // 版本标记：--selftest 用它确认 v2 脚本真的加载并执行了（而不是 404 或被 CSP 拦掉）
-  window.__SMM_V2__ = "2.0.7";
+  window.__SMM_V2__ = "2.0.8";
 
   var q = function (s, r) { return (r || document).querySelector(s); };
   var qa = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };

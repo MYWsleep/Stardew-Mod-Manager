@@ -1,0 +1,32 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend-tests:
+    # 后端测试是纯标准库逻辑（临时目录造假游戏目录），Linux/Windows 都跑；
+    # Windows 打包、--selftest、静默安装不在 CI 范围，发布前在真机验。
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        # 测试本身只用标准库；requests 是 backend 若干模块的顶层导入，
+        # 编译检查 app.py/backend 时需要它在场。
+        run: pip install "requests>=2.32,<3"
+      - name: Compile check
+        run: python -m compileall -q app.py backend
+      - name: Smoke test
+        run: python _test_smoke.py
+      - name: Mod update regression test
+        run: python _test_mod_update.py
+      - name: Optimization regression test
+        run: python _test_optimize.py
