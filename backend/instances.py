@@ -145,7 +145,7 @@ def active_mods_root(game_path: str = "") -> str:
     return active(game_path).get("mods_path") or ""
 
 
-def create(name: str, *, clone_from: str = "", note: str = "") -> dict:
+def create(name: str, *, clone_from: str = "", note: str = "", game_path: str = "") -> dict:
     data = _load()
     clean_name = (name or "").strip()
     if not clean_name:
@@ -164,25 +164,28 @@ def create(name: str, *, clone_from: str = "", note: str = "") -> dict:
     copied = 0
     if clone_from:
         src = get(clone_from)
-        if src:
-            src_root = mods_dir_of(src)
-            if not src_root:
-                # 从默认实例克隆：源是游戏目录 Mods
-                return {
-                    "ok": False,
-                    "error": "暂不支持从「默认实例」直接克隆（它指向游戏目录），请先手动复制 Mods 再导入",
-                }
-            if src_root.is_dir():
-                try:
-                    for child in sorted(src_root.iterdir()):
-                        if child.is_dir():
-                            import shutil
+        if not src:
+            atomic.remove_tree(target)
+            return {"ok": False, "error": "找不到要克隆的实例"}
+        src_root = mods_dir_of(src)
+        if not src_root:
+            # 默认实例没有独立目录，源就是游戏目录下的 Mods
+            if not game_path:
+                atomic.remove_tree(target)
+                return {"ok": False, "error": "克隆默认实例需要先设置游戏路径"}
+            src_root = Path(game_path) / "Mods"
+        if src_root.is_dir():
+            try:
+                import shutil
 
-                            shutil.copytree(child, mods_path / child.name)
-                            copied += 1
-                except Exception as e:
-                    atomic.remove_tree(target)
-                    return {"ok": False, "error": f"克隆失败：{e}"}
+                for child in sorted(src_root.iterdir()):
+                    # 跳过隐藏目录（暂存/备份之类），只克隆真正的 mod 文件夹
+                    if child.is_dir() and not child.name.startswith("."):
+                        shutil.copytree(child, mods_path / child.name)
+                        copied += 1
+            except Exception as e:
+                atomic.remove_tree(target)
+                return {"ok": False, "error": f"克隆失败：{e}"}
 
     item = {
         "id": inst_id,
@@ -262,8 +265,8 @@ def remove(inst_id: str, *, purge: bool = False) -> dict:
     return {"ok": True, "trashed": moved, "purged": bool(purge)}
 
 
-def duplicate(inst_id: str, name: str) -> dict:
-    return create(name or "副本", clone_from=inst_id)
+def duplicate(inst_id: str, name: str, game_path: str = "") -> dict:
+    return create(name or "副本", clone_from=inst_id, game_path=game_path)
 
 
 # --------------------------- 启动游戏 ---------------------------

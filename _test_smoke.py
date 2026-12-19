@@ -1,7 +1,6 @@
 r"""backend 冒烟测试：不打开界面，直接在临时目录里造一个假游戏目录跑一遍核心逻辑。
 
-用法（用运行时自带的 python）：
-    & "C:\Users\User\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" _test_smoke.py
+用法：python _test_smoke.py（纯标准库，Windows/Linux 都能跑，CI 同款）
 退出码 0 = 全过。
 """
 from __future__ import annotations

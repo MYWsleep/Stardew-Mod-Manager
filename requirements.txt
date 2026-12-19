@@ -1,0 +1,8 @@
+# Stardew Mod Manager 运行时依赖（源码运行 / 打包环境）
+# 版本策略：钉大版本范围，不钉死补丁号——构建环境装到范围内最新即可，
+# 避免某个补丁版下架就装不上；大版本升级（如 pywebview 7）需先验证再放宽。
+# CI 只装 requests 跑后端测试，其余是打包机（Windows）才需要的。
+pywebview>=5.0,<7
+requests>=2.32,<3
+ctranslate2>=4.0,<5
+sentencepiece>=0.2,<0.3

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import os
 import re
+import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -168,7 +170,44 @@ def topo_order(nodes: list[dict]) -> list[str]:
 
 
 # --------------------------- 文件冲突 ---------------------------
+# 文件清单缓存：深度体检每次全量 os.walk 是最慢的一步。签名用
+# (路径, 根目录 mtime, scan 给的 size_bytes)：增删文件会动根目录 mtime
+# 或总大小；只改文件内容不改大小/根 mtime 的情况靠 TTL 兜底（2 分钟）。
+# 上限 256 个 mod，LRU 淘汰，内存有界。
+_FILE_MAP_CACHE: "OrderedDict[tuple, tuple[float, set[str], bool]]" = OrderedDict()
+_FILE_MAP_TTL = 120.0
+_FILE_MAP_MAX = 256
+
+
+def _file_map_sig(mod: dict, root: Path) -> tuple | None:
+    try:
+        return (str(root), root.stat().st_mtime_ns, int(mod.get("size_bytes") or 0))
+    except OSError:
+        return None
+
+
+def clear_file_map_cache() -> None:
+    _FILE_MAP_CACHE.clear()
+
+
 def _mod_file_map(mod: dict) -> tuple[set[str], bool]:
+    root = Path(str(mod.get("path") or ""))
+    sig = _file_map_sig(mod, root) if root.is_dir() else None
+    if sig is not None:
+        hit = _FILE_MAP_CACHE.get(sig)
+        if hit is not None and time.time() - hit[0] < _FILE_MAP_TTL:
+            _FILE_MAP_CACHE.move_to_end(sig)
+            return set(hit[1]), hit[2]
+    files, truncated = _mod_file_map_uncached(mod)
+    if sig is not None:
+        _FILE_MAP_CACHE[sig] = (time.time(), set(files), truncated)
+        _FILE_MAP_CACHE.move_to_end(sig)
+        while len(_FILE_MAP_CACHE) > _FILE_MAP_MAX:
+            _FILE_MAP_CACHE.popitem(last=False)
+    return files, truncated
+
+
+def _mod_file_map_uncached(mod: dict) -> tuple[set[str], bool]:
     root = Path(str(mod.get("path") or ""))
     files: set[str] = set()
     if not root.is_dir():

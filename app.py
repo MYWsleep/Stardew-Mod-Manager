@@ -21,7 +21,7 @@ import requests
 import webview
 
 from backend import about, config, gamepath, mods as mods_mod, nexus, nxm, smapi, translate as translate_mod, updates as updates_mod, weblogin
-from backend import analysis, curseforge, instances, modpack, selfupdate
+from backend import analysis, curseforge, download as download_mod, instances, modpack, selfupdate
 
 APP_TITLE = "星露谷物语 Mod 管理器"
 if getattr(sys, "frozen", False):
@@ -38,12 +38,12 @@ except Exception:
 
 
 def _sweep_parts() -> None:
-    """启动时清掉上次残留的 .part：这些文件没有任何任务认领，留着只是占地方。"""
-    for p in DOWNLOAD_DIR.glob("*.part"):
-        try:
-            p.unlink(missing_ok=True)
-        except Exception:
-            pass
+    """启动清理下载残留：无元数据的孤儿 .part 和过期残留删掉，
+    有元数据未过期的保留，等同名任务重试时续传。"""
+    try:
+        download_mod.sweep(DOWNLOAD_DIR)
+    except Exception:
+        pass
 NXM_QUEUE = config.DATA_DIR / "nxm_queue.jsonl"
 CACHE_MODS = config.DATA_DIR / "cache_mods.json"
 CACHE_BROWSE = config.DATA_DIR / "cache_browse.json"
@@ -311,7 +311,7 @@ def _run_task(task: Task) -> None:
     except Exception as e:
         if not task.cancelled:
             traceback.print_exc()
-        _purge_task_files(task)
+        _purge_task_files(task, keep_part=not task.cancelled)
         if task.cancelled:
             task.status = "cancelled"
             task.error = ""
@@ -327,7 +327,7 @@ def _run_mod_install(task: Task) -> None:
     fname = _safe_name(task.label)
     if not fname.lower().endswith(".zip"):
         fname += ".zip"
-    dest = DOWNLOAD_DIR / f"{task.id}_{fname}"
+    dest = _task_dest(task, fname)
     print(f"[task] download -> {dest}", flush=True)
     dest = _download(task.url, dest, task)
     print(f"[task] saved {dest} ({task.done} bytes)", flush=True)
@@ -342,8 +342,17 @@ def _run_mod_install(task: Task) -> None:
         return
     task.step = 4
     root = task.mods_root or instances.active_mods_root(task.game_path)
+    # 登记来源：导出整合包时靠它带上 Nexus/CF 的 ID
+    if task.kind == "cf":
+        source_meta = {"source": "curseforge", "cf_id": task.mod_id,
+                       "cf_file_id": task.file_id}
+    elif task.mod_id:
+        source_meta = {"source": "nexus", "nexus_id": task.mod_id}
+    else:
+        source_meta = None
     with INSTALL_LOCK:
-        res = mods_mod.install_zip(task.game_path, str(dest), backup=True, mods_root=root)
+        res = mods_mod.install_zip(task.game_path, str(dest), backup=True, mods_root=root,
+                                   source_meta=source_meta)
     weblogin.dlog("安装结果: %s" % str(res)[:300])
     task.result = res
     try:
@@ -387,16 +396,44 @@ def _run_modpack(task: Task) -> None:
         return
     task.installed = [i.get("folder") for i in (res.get("installed") or []) if i.get("folder")]
     pending = res.get("pending") or []
-    # 清单模式：把缺的丢回队列自己下载
+    # 清单模式：把缺的丢回队列自己下载（Nexus / CurseForge 各走各的）
+    note = f"来自整合包 {res.get('meta', {}).get('name', '')}"
     for p in pending:
-        _new_task(
-            "nexus",
-            p.get("name") or f"mod {p.get('nexus_id')}",
-            mod_id=int(p.get("nexus_id") or 0),
-            game_path=task.game_path,
-            mods_root=root,
-            note=f"来自整合包 {res.get('meta', {}).get('name', '')}",
-        )
+        if p.get("source") == "curseforge" and int(p.get("cf_id") or 0) > 0:
+            key = config.load().get("cf_api_key") or ""
+            if not key.strip():
+                res.setdefault("errors", []).append(
+                    f"{p.get('name') or '?'}：来自 CurseForge，需要先在设置里填 CF API Key 才能自动下载")
+                continue
+            try:
+                info = curseforge.download_url(
+                    int(p["cf_id"]), int(p.get("cf_file_id") or 0), key)
+            except curseforge.CFError as e:
+                res.setdefault("errors", []).append(f"{p.get('name') or '?'}：{e}")
+                continue
+            if not info.get("ok"):
+                res.setdefault("errors", []).append(
+                    f"{p.get('name') or '?'}：{info.get('error') or '拿不到下载地址'}")
+                continue
+            _new_task(
+                "cf",
+                p.get("name") or f"CF {p.get('cf_id')}",
+                mod_id=int(p["cf_id"]),
+                file_id=int(p.get("cf_file_id") or 0),
+                url=info.get("url") or "",
+                game_path=task.game_path,
+                mods_root=root,
+                note=note,
+            )
+        else:
+            _new_task(
+                "nexus",
+                p.get("name") or f"mod {p.get('nexus_id')}",
+                mod_id=int(p.get("nexus_id") or 0),
+                game_path=task.game_path,
+                mods_root=root,
+                note=note,
+            )
     if pending:
         _start_worker()
     task.step = 5
@@ -408,7 +445,7 @@ def _run_selfupdate(task: Task) -> None:
     fname = _safe_name(task.label) or "StardewModManager-setup.exe"
     if not fname.lower().endswith(".exe"):
         fname += ".exe"
-    dest = DOWNLOAD_DIR / f"{task.id}_{fname}"
+    dest = _task_dest(task, fname)
     dest = _download(task.url, dest, task)
     if task.cancelled:
         task.status = "cancelled"
@@ -438,17 +475,43 @@ def _safe_name(name: str) -> str:
     return s[:60] or "mod"
 
 
-def _purge_task_files(task: Task) -> None:
-    """删掉任务留下的半截文件和没人要的安装包。"""
-    for p in (task.part, task.src):
+def _task_dest(task: Task, fname: str) -> Path:
+    """下载落点：按 来源+mod+文件 定名，不带任务 id。
+
+    这样失败重试（哪怕重启软件后重新点）落到同一个 dest，
+    backend.download 才能找到 .part 续传。没有 id 的直链用
+    URL 路径的哈希（签名参数会变，不能算进去）。
+    """
+    if task.mod_id:
+        key = f"{task.kind}_{task.mod_id}_{task.file_id}"
+    else:
+        import hashlib
+
+        path = urllib.parse.urlparse(task.url or "").path
+        key = f"{task.kind}_{hashlib.sha1(path.encode()).hexdigest()[:12]}"
+    return DOWNLOAD_DIR / f"{key}_{fname}"
+
+
+def _purge_task_files(task: Task, *, keep_part: bool = False) -> None:
+    """删掉任务留下的半截文件和没人要的安装包。
+
+    keep_part=True 用于下载失败：.part + 元数据留着给重试续传；
+    用户主动取消时不 keep，清干净。
+    """
+    targets = [task.src] if keep_part else [task.part, task.src]
+    for p in targets:
         if not p:
             continue
         try:
             Path(p).unlink(missing_ok=True)
+            if p == task.part:
+                # .part 的续传元数据一起清
+                Path(p + ".json").unlink(missing_ok=True)
             weblogin.dlog("[task] purge %s" % p)
         except Exception as e:
             weblogin.dlog("[task] purge failed %s: %s" % (p, e))
-    task.part = ""
+    if not keep_part:
+        task.part = ""
     task.src = ""
 
 
@@ -463,7 +526,6 @@ def _abort_stream(task: Task) -> None:
 
 
 def _download(url: str, dest: Path, task: Task) -> Path:
-    dest.parent.mkdir(parents=True, exist_ok=True)
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -475,42 +537,33 @@ def _download(url: str, dest: Path, task: Task) -> Path:
         "Origin": "https://www.nexusmods.com",
     }
     weblogin.dlog("下载开始 url=%s" % str(url)[:150])
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    task.part = str(tmp)
+    task.part = str(download_mod.part_path(dest))
+
+    def _on_progress(done: int, total: int) -> None:
+        task.done = done
+        if total:
+            task.total = total
+        task.tick_speed()
+
+    def _on_response(r) -> None:
+        task._resp = r
+        weblogin.dlog("下载响应 HTTP %s len=%s final=%s" % (
+            r.status_code, r.headers.get("Content-Length"), str(r.url)[:120]))
+
     try:
-        with requests.get(url, headers=headers, stream=True, timeout=(20, 180),
-                          allow_redirects=True) as r:
-            task._resp = r
-            weblogin.dlog("下载响应 HTTP %s len=%s final=%s" % (
-                r.status_code, r.headers.get("Content-Length"), str(r.url)[:120]))
-            if not r.ok:
-                body = ""
-                try:
-                    body = next(r.iter_content(2048)).decode("utf-8", "ignore")[:200]
-                except Exception:
-                    pass
-                raise RuntimeError(f"下载失败 HTTP {r.status_code} {body}")
-            task.total = int(r.headers.get("Content-Length") or 0)
-            with open(tmp, "wb") as f:
-                for chunk in r.iter_content(256 * 1024):
-                    if task.cancelled:
-                        break
-                    if not chunk:
-                        continue
-                    f.write(chunk)
-                    task.done += len(chunk)
-                    task.tick_speed()
-            if task.cancelled:
-                raise RuntimeError("已取消")
-        tmp.replace(dest)
-        task.part = ""
-        task.src = str(dest)
-        return dest
+        out = download_mod.download(
+            url, dest, headers=headers, on_progress=_on_progress,
+            is_cancelled=lambda: task.cancelled, on_response=_on_response)
     except Exception:
-        _purge_task_files(task)   # 失败或取消都不留半截文件
+        if task.cancelled:
+            _purge_task_files(task)   # 用户取消：半截文件清干净
+        # 下载失败：.part + 元数据保留，重试时续传（_run_task 同理 keep）
         raise
     finally:
         task._resp = None
+    task.part = ""
+    task.src = str(out)
+    return out
 
 
 # ============================ JS API ============================
@@ -1071,7 +1124,7 @@ class Api:
         return instances.list_instances(self._game())
 
     def inst_create(self, name: str, clone_from: str = "", note: str = "") -> dict:
-        return instances.create(name, clone_from=clone_from, note=note)
+        return instances.create(name, clone_from=clone_from, note=note, game_path=self._game())
 
     def inst_rename(self, inst_id: str, name: str) -> dict:
         return instances.rename(inst_id, name)
@@ -1089,7 +1142,7 @@ class Api:
         return instances.remove(inst_id, purge=bool(purge))
 
     def inst_duplicate(self, inst_id: str, name: str = "") -> dict:
-        return instances.duplicate(inst_id, name)
+        return instances.duplicate(inst_id, name, game_path=self._game())
 
     def inst_launch(self, inst_id: str = "") -> dict:
         """用当前（或指定）实例的 Mods 启动游戏。"""

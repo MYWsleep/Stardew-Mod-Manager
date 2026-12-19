@@ -203,7 +203,7 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
       <div class="steps">
         <div class="step"><i>1</i><div><b>打开页面</b><span>在内置浏览器里打开该模组的文件页。</span></div></div>
         <div class="step"><i>2</i><div><b>获取授权</b><span>走 Nexus 官方 Mod Manager 授权，换到真实下载地址；CurseForge 则直接用 API Key 取链接。</span></div></div>
-        <div class="step"><i>3</i><div><b>下载文件</b><span>写到本机下载目录，先落成 .part，完成才改名。</span></div></div>
+        <div class="step"><i>3</i><div><b>下载文件</b><span>写到本机下载目录，先落成 .part，完成才改名；中途断网或关掉软件，下次从断点接着下，不用重下整个文件。</span></div></div>
         <div class="step"><i>4</i><div><b>安装到游戏</b><span>解压到 <code>&lt;Mods 根&gt;/&lt;模组名&gt;/</code>，全程原子写入，断电不会留下半个模组。</span></div></div>
       </div>
       <p style="margin-top:16px">说明：Nexus 免费账号的下载必须经过网页授权，这是 Nexus 的限制，不是软件在偷懒。遇到人机校验时会自动把窗口移回屏幕，你点一下即可，随后自动继续。</p>
@@ -213,7 +213,7 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
       <p>「深度扫描」会逐个读模组内文件来查同文件冲突，慢一些但更准；平时用默认扫描即可。</p>
 
       <h3 id="g7">七、实例</h3>
-      <p>一个游戏目录可以同时存好几套 Mods：原版存档一套、和朋友联机一套、折腾试验一套，互不打扰。新建时可以选「从现有实例复制」，也可以从空目录开始。</p>
+      <p>一个游戏目录可以同时存好几套 Mods：原版存档一套、和朋友联机一套、折腾试验一套，互不打扰。新建时可以选「从现有实例复制」（包括指向游戏目录 Mods 的默认实例），也可以从空目录开始。</p>
       <p>点「启动游戏」会通过 SMAPI 的 <code>--mods-path</code> 参数带上当前实例启动，不用来回改名。删除实例默认移进回收目录，确认不要了再彻底清除。</p>
 
       <h3 id="g8">八、整合包</h3>
@@ -226,7 +226,7 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
       <h3 id="g10">十、文件都在哪</h3>
       <ul>
         <li>程序目录　<code>D:/Programs/StardewModManager/</code></li>
-        <li>配置　<code>%APPDATA%/StardewModManager/config.json</code>（API Key 以明文存在这里）</li>
+        <li>配置　<code>%APPDATA%/StardewModManager/config.json</code>（API Key 经 Windows DPAPI 加密后存在这里，只有你自己的 Windows 账户能解开）</li>
         <li>实例　<code>%APPDATA%/StardewModManager/instances/</code></li>
         <li>下载目录　<code>%APPDATA%/StardewModManager/downloads</code></li>
         <li>删除备份　<code>%APPDATA%/StardewModManager/backup</code></li>
@@ -239,14 +239,18 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
       <div class="qa"><b>下载卡在「获取授权」？</b><span>需要登录 Nexus。到设置页登录一次；若弹出人机校验，在弹出的窗口里点一下即可。</span></div>
       <div class="qa"><b>提示「这是一个安装器」？</b><span>该压缩包里有 install on Windows.bat / .exe，属于需要手动运行的安装器，软件不会替你执行，请自行解压运行。</span></div>
       <div class="qa"><b>切了实例，游戏里还是旧的那套？</b><span>要从软件里的「启动游戏」进，或者给 SMAPI 手动加 <code>--mods-path</code>；直接双击游戏图标用的是游戏目录下的 Mods。</span></div>
+      <div class="qa"><b>下载断了，要从头重下吗？</b><span>不用。下载支持断点续传，断网、关软件后重新下载同一个文件会从断点接着下；服务器不支持续传时自动从头下，不会装出坏文件。</span></div>
+      <div class="qa"><b>能把默认实例的 Mods 整套复制成新实例吗？</b><span>能。新建实例时选「从现有实例复制」再选默认实例即可，游戏目录下的 Mods 会整套复制过去，原目录不动。</span></div>
+      <div class="qa"><b>API Key 存在哪，安全吗？</b><span>存在本机 config.json 里，经 Windows DPAPI 加密，只有你自己的 Windows 账户能解开；旧版本留下的明文会在首次启动时自动迁移成密文。文件仍不要发给别人。</span></div>
 
       <h3 id="g12">十二、免责声明摘要</h3>
-      <p>本软件由 MYW 个人独立开发并免费提供，非商业产品。与 ConcernedApe、Stardew Valley 官方、Nexus Mods、CurseForge 均无隶属或授权关系。模组版权归各自作者所有，请遵守其许可协议。软件完全在本机运行，只在你主动操作时访问对应站点，不上传、不收集任何用户数据。API Key 以明文保存在本机 config.json，请勿分享该文件。请使用正版游戏。完整条款见软件内启动弹窗与「设置 → 关于」。</p>
+      <p>本软件由 MYW 个人独立开发并免费提供，非商业产品。与 ConcernedApe、Stardew Valley 官方、Nexus Mods、CurseForge 均无隶属或授权关系。模组版权归各自作者所有，请遵守其许可协议。软件完全在本机运行，只在你主动操作时访问对应站点，不上传、不收集任何用户数据。API Key 经 Windows DPAPI 加密后保存在本机 config.json，仍请勿分享该文件。请使用正版游戏。完整条款见软件内启动弹窗与「设置 → 关于」。</p>
 
       <h3 id="g13">十三、版本变更</h3>
       <ul>
                 <li><b>v2.0.7</b>　构建瘦身：打包时排除未使用的 Pillow 与 cryptography，安装包由 41.1 MB 降到 34.3 MB，安装后占用由 153.3 MB 降到 129.5 MB，功能不变。</li>
                 <li><b>v2.0.6</b>　更新已装 Mod 改为按 manifest 的 UniqueID 原位替换，不再留下「名称 (2)」重复文件夹；安装与更新全程原子写入，拷贝中途退出不会留下半个 Mod，旧版带时间戳进 Mods.backup。</li>
+        <li><b>v2.0.5</b>　应用内检查更新默认仓库改为 MYWsleep/Stardew-Mod-Manager，设置 → 关于可直接检查、下载并重启更新；修复静默安装后不会自动重开的问题。</li>
         <li><b>v2.0.5</b>　应用内检查更新默认仓库改为 MYWsleep/Stardew-Mod-Manager，设置 → 关于可直接检查、下载并重启更新；修复静默安装后不会自动重开的问题。</li>
         <li><b>v2.0.4</b>　Mod 卡片首屏偶尔不绘制的问题修好了（WebView2 图层）；实例名相近时可能共用同一目录已修；「我的 Mod」和浏览页只翻简介，Mod 名保持原文。</li>
         <li><b>v2.0.3</b>　免责声明补齐 CurseForge、API Key 存放方式、联网对象与自更新说明；内置使用说明按 2.x 重写。</li>
@@ -277,7 +281,7 @@ footer{padding:44px 0 60px;border-top:1px solid var(--line);margin-top:20px;colo
     <div class="clause"><em>04</em><b>Mod 版权</b><span>通过本软件下载的模组版权归各自作者所有。请遵守每个模组的许可协议，不得将模组二次分发或用于商业用途；整合包里只打包清单时，模组本体仍从原站下载。</span></div>
     <div class="clause"><em>05</em><b>本地运行</b><span>本软件完全在本机运行。模组、实例、整合包、翻译模型、日志、配置都保存在本机磁盘，不上传、不收集、不统计任何用户数据，不含遥测与广告。</span></div>
     <div class="clause"><em>06</em><b>账号安全</b><span>Nexus Mods 的密码只在内置浏览器里直接提交给 nexusmods.com，本软件不读取、不保存、不传输你的密码。</span></div>
-    <div class="clause"><em>07</em><b>密钥存放</b><span>你填在设置里的 Nexus / CurseForge API Key 以明文形式保存在本机 config.json 中，只用于调用官方接口。这个文件不要发给别人，公用电脑上建议用完清空。</span></div>
+    <div class="clause"><em>07</em><b>密钥存放</b><span>你填在设置里的 Nexus / CurseForge API Key 经 Windows DPAPI 加密后保存在本机 config.json 中，只有你自己的 Windows 账户能解开，只用于调用官方接口。这个文件仍不要发给别人，公用电脑上建议用完清空。</span></div>
     <div class="clause"><em>08</em><b>联网对象</b><span>本软件只在你主动操作时联网：Nexus Mods（浏览与下载）、CurseForge（浏览与下载）、GitHub（下载 SMAPI 与检查更新）、在线翻译接口（未下载离线模型时）。没有后台心跳，不向开发者回传任何东西。</span></div>
     <div class="clause"><em>09</em><b>自更新</b><span>检查更新只读取 GitHub Release 的公开信息；升级时会下载安装包并静默运行，能否成功取决于你系统的权限与安全软件设置。</span></div>
     <div class="clause"><em>10</em><b>风险自担</b><span>模组安装、启停、删除、切换实例以及游戏存档都存在风险。请在操作前自行备份存档；因使用本软件导致的存档损坏、数据丢失、游戏异常等问题，由使用者自行承担。</span></div>
