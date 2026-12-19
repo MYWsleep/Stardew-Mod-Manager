@@ -71,16 +71,26 @@ def read_json(path: str | Path, default: Any = None) -> Any:
 # --------------------------- 目录 ---------------------------
 def _unique_side(p: Path, tag: str) -> Path:
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    cand = p.parent / f"{p.name}.{tag}.{stamp}"
+    # 以 . 开头：Mods 扫描会跳过这类临时目录，进程被杀后留下的暂存目录不会被当成 mod
+    cand = p.parent / f".{p.name}.{tag}.{stamp}"
     i = 2
-    while cand.exists():
-        cand = p.parent / f"{p.name}.{tag}.{stamp}_{i}"
+    while cand.exists() or cand.is_symlink():
+        cand = p.parent / f".{p.name}.{tag}.{stamp}_{i}"
         i += 1
     return cand
 
 
-def copy_tree_atomic(src: str | Path, dst: str | Path) -> Path:
-    """把 src 目录完整拷到 dst；dst 已存在则整体替换（先 .old 再删）。"""
+def copy_tree_atomic(
+    src: str | Path,
+    dst: str | Path,
+    *,
+    backup_to: str | Path | None = None,
+) -> Path:
+    """把 src 目录完整拷到 dst；dst 已存在则整体替换（先换出旧目录，失败回滚）。
+
+    backup_to 不为空且 dst 已存在时，旧目录会移动到该路径保留下来（例如 Mods.backup），
+    而不是替换成功后删除；新目录仍然只在完整拷贝完成后才换入 dst。
+    """
     s, d = Path(src), Path(dst)
     if not s.is_dir():
         raise NotADirectoryError(str(s))
@@ -93,8 +103,17 @@ def copy_tree_atomic(src: str | Path, dst: str | Path) -> Path:
         raise
 
     old: Path | None = None
+    keep_old = False
     if d.exists():
-        old = _unique_side(d, "old")
+        if backup_to is not None:
+            old = Path(backup_to)
+            old.parent.mkdir(parents=True, exist_ok=True)
+            if old.exists() or old.is_symlink():
+                shutil.rmtree(staging, ignore_errors=True)
+                raise FileExistsError(str(old))
+            keep_old = True
+        else:
+            old = _unique_side(d, "old")
         try:
             os.replace(d, old)
         except OSError:
@@ -111,7 +130,7 @@ def copy_tree_atomic(src: str | Path, dst: str | Path) -> Path:
                 pass
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    if old is not None:
+    if old is not None and not keep_old:
         shutil.rmtree(old, ignore_errors=True)
     return d
 

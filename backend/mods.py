@@ -298,6 +298,53 @@ def _safe_target_name(mods_root: Path, name: str) -> str:
     return target
 
 
+def _uid_key(value: Any) -> str:
+    return str(value or "").strip().casefold()
+
+
+def _find_installs_by_uid(r: dict, uid: str) -> list[Path]:
+    """在 Mods 与 Mods.disabled 顶层找同一个 UniqueID 的已安装版本。"""
+    key = _uid_key(uid)
+    if not key:
+        return []
+    found: list[Path] = []
+    seen: set[str] = set()
+    for base_key in ("mods", "disabled"):
+        base = r[base_key]
+        try:
+            entries = sorted(base.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            manifest = _read_manifest(entry)
+            if not manifest or _uid_key(manifest.get("UniqueID")) != key:
+                continue
+            path_key = os.path.normcase(os.path.abspath(str(entry)))
+            if path_key in seen:
+                continue
+            seen.add(path_key)
+            found.append(entry)
+    return found
+
+
+def _unique_backup_path(backup_root: Path, name: str, stamp: str) -> Path:
+    cand = backup_root / f"{name}_{stamp}"
+    i = 2
+    while cand.exists() or cand.is_symlink():
+        cand = backup_root / f"{name}_{stamp} ({i})"
+        i += 1
+    return cand
+
+
+def _backup_existing(folder: Path, backup_root: Path, stamp: str) -> Path:
+    backup_root.mkdir(parents=True, exist_ok=True)
+    target = _unique_backup_path(backup_root, folder.name, stamp)
+    os.replace(folder, target)
+    return target
+
+
 def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root: str = "") -> dict:
     """解压并安装一个 mod zip。返回安装结果。"""
     if not mods_root and not gamepath.is_valid_game_dir(game_path):
@@ -349,7 +396,7 @@ def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root
             # 没有 manifest，整体放进一个文件夹（兜底）
             single = _safe_target_name(dest_root, src.stem)
             dest = dest_root / single
-            shutil.copytree(tmpdir, dest)
+            atomic.copy_tree_atomic(tmpdir, dest)
             return {
                 "ok": True,
                 "installed": [
@@ -365,14 +412,31 @@ def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root
         for root in roots:
             manifest = _read_manifest(root)
             display = (manifest or {}).get("Name") or root.name
-            target_name = _safe_target_name(dest_root, root.name)
-            dest = dest_root / target_name
+            uid = (manifest or {}).get("UniqueID") or ""
+            existing = _find_installs_by_uid(r, uid)
+            if existing:
+                # 更新已有 Mod：原位置（Mods 或 Mods.disabled）替换，保留启用/禁用状态
+                dest = existing[0]
+                target_name = dest.name
+            else:
+                target_name = _safe_target_name(dest_root, root.name)
+                dest = dest_root / target_name
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             try:
+                # 旧版本按同名加序号时可能已经留下多份同 UniqueID 的副本，一并收进备份
+                for extra in existing[1:]:
+                    if backup:
+                        _backup_existing(extra, backup_root, stamp)
+                    else:
+                        atomic.remove_tree(extra)
+                        if extra.exists():
+                            raise OSError(f"旧副本被占用，删不掉：{extra}")
+                backup_dest: Path | None = None
                 if backup and dest.exists():
                     backup_root.mkdir(parents=True, exist_ok=True)
-                    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    shutil.move(str(dest), str(backup_root / f"{dest.name}_{stamp}"))
-                shutil.copytree(root, dest)
+                    backup_dest = _unique_backup_path(backup_root, dest.name, stamp)
+                # 先完整拷到暂存目录，再换入；旧版作为备份保留在 Mods.backup
+                atomic.copy_tree_atomic(root, dest, backup_to=backup_dest)
                 installed.append(
                     {
                         "folder": target_name,

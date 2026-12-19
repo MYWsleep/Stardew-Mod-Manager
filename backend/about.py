@@ -1,7 +1,7 @@
 """版本信息、开发者、免责声明与内置使用说明。"""
 from __future__ import annotations
 
-APP_VERSION = "2.0.5"
+APP_VERSION = "2.0.6"
 BUILD_DATE = "2026-12-19"
 DEVELOPER = "MYW"
 APP_NAME_ZH = "星露谷物语 Mod 管理器"
@@ -9,6 +9,11 @@ HOMEPAGE = "https://www.nexusmods.com/stardewvalley"
 
 # 更新记录：[(版本, 日期, [条目...])] —— 前端「关于」页直接用
 CHANGELOG = [
+    ("2.0.6", "2026-12-19", [
+        "修复：更新已安装的 Mod 时不再生成「名称 (2)」重复文件夹，改为按 manifest 的 UniqueID 在 Mods 与禁用目录中定位并原位替换，旧版带时间戳移入 Mods.backup",
+        "修复：Mod 安装与更新全流程原子写入（含无 manifest 的压缩包），拷贝中途退出或断电不会留下半成品",
+        "改进：历史上同一 UniqueID 的多份重复副本会在更新时合并为一份，其余移入备份",
+    ]),
     ("2.0.5", "2026-12-19", [
         "修复：应用内自更新默认仓库写错，检查更新提示没有 Release 的问题",
         "新增：设置 → 关于 里可以检查更新、下载更新包，并重启完成安装",

@@ -5,8 +5,8 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "星露谷物语 Mod 管理器"
-!define APP_VER "2.0.5"
-!define APP_VER4 "2.0.5.0"
+!define APP_VER "2.0.6"
+!define APP_VER4 "2.0.6.0"
 !define APP_EXE "StardewModManager.exe"
 !define PUBLISHER "MYW"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StardewModManager"
@@ -14,7 +14,7 @@
 !define CFG_DIR "$APPDATA\StardewModManager"
 
 Name "${APP_NAME} ${APP_VER}"
-OutFile "C:\Users\User\.dsh\im\smm\site\download\StardewModManager-2.0.5-setup.exe"
+OutFile "C:\Users\User\.dsh\im\smm\site\download\StardewModManager-2.0.6-setup.exe"
 InstallDir "D:\Programs\StardewModManager"
 InstallDirRegKey HKCU "Software\StardewModManager" "InstallDir"
 RequestExecutionLevel user
