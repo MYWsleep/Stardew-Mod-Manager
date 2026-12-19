@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import analysis, atomic, gamepath
+from . import analysis, atomic, config, gamepath
 
 MANIFEST_CANDIDATES = ("manifest.json",)
 DISABLED_DIR_NAME = "Mods.disabled"
@@ -155,6 +155,66 @@ def _nexus_id(update_keys: Any) -> int | None:
     return None
 
 
+def _cf_id(update_keys: Any) -> int | None:
+    """manifest UpdateKeys 里的 CurseForge:<id>（SMAPI 支持的写法）。"""
+    keys = update_keys if isinstance(update_keys, list) else []
+    for k in keys:
+        if isinstance(k, str):
+            m = re.match(r"(?i)curseforge\s*:\s*(\d+)", k.strip())
+            if m:
+                return int(m.group(1))
+    return None
+
+
+# --------------------------- 来源登记 ---------------------------
+# manifest 里不一定有 CurseForge ID（很多 CF 上的 mod 只写 Nexus 的
+# UpdateKey 甚至不写）。从本软件装的 mod 把来源记在
+# %APPDATA%/StardewModManager/mod_sources.json（按 UniqueID 索引），
+# 导出整合包时带上，别人导入才能自动下回来。不往 mod 文件夹里塞文件，
+# 免得污染体检的文件冲突比对。
+SOURCES_FILE = config.DATA_DIR / "mod_sources.json"
+_sources_cache: tuple[int, int, dict] | None = None
+
+
+def _load_sources() -> dict:
+    global _sources_cache
+    try:
+        st = SOURCES_FILE.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _sources_cache is not None and _sources_cache[:2] == sig:
+        return _sources_cache[2]
+    data = atomic.read_json(SOURCES_FILE, {})
+    if not isinstance(data, dict):
+        data = {}
+    _sources_cache = (sig[0], sig[1], data)
+    return data
+
+
+def record_source(unique_id: str, *, source: str = "", nexus_id: int = 0,
+                  cf_id: int = 0, cf_file_id: int = 0) -> None:
+    """记下某个 mod 是从哪装的。失败静默——登记不上不该让安装算失败。"""
+    uid = str(unique_id or "").strip().casefold()
+    if not uid or not (nexus_id or cf_id):
+        return
+    try:
+        data = dict(_load_sources())
+        entry = dict(data.get(uid) or {})
+        if source:
+            entry["source"] = source
+        if nexus_id:
+            entry["nexus_id"] = int(nexus_id)
+        if cf_id:
+            entry["cf_id"] = int(cf_id)
+        if cf_file_id:
+            entry["cf_file_id"] = int(cf_file_id)
+        data[uid] = entry
+        atomic.write_json(SOURCES_FILE, data)
+    except Exception:
+        pass
+
+
 def _norm_mod(manifest: dict, folder: Path, enabled: bool) -> dict:
     deps = manifest.get("Dependencies") or []
     dep_list = []
@@ -168,6 +228,16 @@ def _norm_mod(manifest: dict, folder: Path, enabled: bool) -> dict:
                         "minimum_version": d.get("MinimumVersion") or "",
                     }
                 )
+    nexus_id = _nexus_id(manifest.get("UpdateKeys"))
+    cf_id = _cf_id(manifest.get("UpdateKeys"))
+    reg = _load_sources().get(str(manifest.get("UniqueID") or "").strip().casefold()) or {}
+    if not nexus_id and reg.get("nexus_id"):
+        nexus_id = int(reg["nexus_id"])
+    if not cf_id and reg.get("cf_id"):
+        cf_id = int(reg["cf_id"])
+    source = str(reg.get("source") or "")
+    if source not in ("nexus", "curseforge"):
+        source = "nexus" if nexus_id else ("curseforge" if cf_id else "")
     return {
         "folder": folder.name,
         "path": str(folder),
@@ -179,7 +249,10 @@ def _norm_mod(manifest: dict, folder: Path, enabled: bool) -> dict:
         "entry_dll": manifest.get("EntryDll") or "",
         "min_api": manifest.get("MinimumApiVersion") or "",
         "update_keys": manifest.get("UpdateKeys") or [],
-        "nexus_id": _nexus_id(manifest.get("UpdateKeys")),
+        "nexus_id": nexus_id,
+        "cf_id": cf_id,
+        "cf_file_id": int(reg.get("cf_file_id") or 0),
+        "source": source,
         "dependencies": dep_list,
         "enabled": enabled,
         "size_bytes": _dir_size(folder),
@@ -345,7 +418,8 @@ def _backup_existing(folder: Path, backup_root: Path, stamp: str) -> Path:
     return target
 
 
-def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root: str = "") -> dict:
+def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root: str = "",
+                source_meta: dict | None = None) -> dict:
     """解压并安装一个 mod zip。返回安装结果。"""
     if not mods_root and not gamepath.is_valid_game_dir(game_path):
         return {"ok": False, "error": "游戏路径无效"}
@@ -437,6 +511,14 @@ def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root
                     backup_dest = _unique_backup_path(backup_root, dest.name, stamp)
                 # 先完整拷到暂存目录，再换入；旧版作为备份保留在 Mods.backup
                 atomic.copy_tree_atomic(root, dest, backup_to=backup_dest)
+                if source_meta:
+                    record_source(
+                        (manifest or {}).get("UniqueID", ""),
+                        source=str(source_meta.get("source") or ""),
+                        nexus_id=int(source_meta.get("nexus_id") or 0),
+                        cf_id=int(source_meta.get("cf_id") or 0),
+                        cf_file_id=int(source_meta.get("cf_file_id") or 0),
+                    )
                 installed.append(
                     {
                         "folder": target_name,

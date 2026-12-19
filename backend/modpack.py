@@ -8,7 +8,9 @@
 manifest 模式体积几百 KB —— 靠 Nexus 的 mod_id/file_id 重新下载，适合分享。
 full 模式把所有 mod 文件打进包里 —— 几 GB，适合给自己备份或者给没有 Nexus 账号的人。
 
-清单里每个 mod 记录 unique_id + nexus_id，导入时两个都能用来判断"已经有了"。
+清单里每个 mod 记录 unique_id + 来源（source/nexus_id/cf_id/cf_file_id），
+导入时 unique_id 判断"已经有了"，来源字段用来自动下载缺的。旧包没有
+source/cf 字段时按 nexus_id 兜底，向后兼容。
 """
 from __future__ import annotations
 
@@ -47,6 +49,9 @@ def _mod_entry(m: dict) -> dict:
         "version": m.get("version") or "",
         "folder": m.get("folder") or "",
         "nexus_id": int(m.get("nexus_id") or 0),
+        "source": str(m.get("source") or ""),
+        "cf_id": int(m.get("cf_id") or 0),
+        "cf_file_id": int(m.get("cf_file_id") or 0),
         "enabled": bool(m.get("enabled")),
         "size_bytes": int(m.get("size_bytes") or 0),
         "dependencies": [
@@ -206,7 +211,8 @@ def inspect_pack(game_path: str, mods_root: str, zip_path: str) -> dict:
         stats[state if state != "disabled_local" else "installed"] += 1
         rows.append(
             {
-                **{k: raw.get(k) for k in ("name", "unique_id", "version", "folder", "nexus_id")},
+                **{k: raw.get(k) for k in ("name", "unique_id", "version", "folder",
+                                           "nexus_id", "source", "cf_id", "cf_file_id")},
                 "state": state,
                 "local_version": (hit or {}).get("version") or "",
                 "local_enabled": bool((hit or {}).get("enabled")),
@@ -335,19 +341,32 @@ def import_pack(
                     {"folder": raw.get("folder") or "", "name": raw.get("name") or "", "reason": "already"}
                 )
                 continue
-            if int(raw.get("nexus_id") or 0) > 0:
+            nexus_id = int(raw.get("nexus_id") or 0)
+            cf_id = int(raw.get("cf_id") or 0)
+            # 来源以清单记录为准；旧包没记 source 时有哪个 ID 用哪个
+            source = str(raw.get("source") or "")
+            if source == "curseforge" and cf_id > 0:
+                use_cf = True
+            elif nexus_id > 0:
+                use_cf = False
+            else:
+                use_cf = cf_id > 0
+            if nexus_id > 0 or cf_id > 0:
                 pending.append(
                     {
                         "name": raw.get("name") or "",
                         "folder": raw.get("folder") or "",
                         "unique_id": raw.get("unique_id") or "",
-                        "nexus_id": int(raw.get("nexus_id") or 0),
+                        "source": "curseforge" if use_cf else "nexus",
+                        "nexus_id": nexus_id,
+                        "cf_id": cf_id,
+                        "cf_file_id": int(raw.get("cf_file_id") or 0),
                         "version": raw.get("version") or "",
                     }
                 )
             else:
                 errors.append(
-                    f"{raw.get('name') or '?'}：清单里没有 Nexus ID，也不是带文件的整合包，装不了"
+                    f"{raw.get('name') or '?'}：清单里没有 Nexus/CurseForge ID，也不是带文件的整合包，装不了"
                 )
 
     return {
