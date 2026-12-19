@@ -137,7 +137,7 @@ async function translateBrowse(items) {
   if (!wantCN() || !items.length) return;
   const texts = [];
   for (const m of items) {
-    if (m.name) texts.push(m.name);
+    // 只翻简介：mod 原名是搜索和对站依据，翻了反而对不上
     const s = (m.summary || "").slice(0, 200);
     if (s) texts.push(s);
   }
@@ -147,9 +147,6 @@ async function translateBrowse(items) {
   for (const m of items) {
     const card = grid.querySelector('.nexus-card[data-mod-id="' + m.mod_id + '"]');
     if (!card) continue;
-    const tEl = card.querySelector(".nexus-title");
-    const cn = map[m.name];
-    if (tEl && cn && cn !== m.name) { tEl.textContent = cn; tEl.title = m.name; }
     const sum = (m.summary || "").slice(0, 200);
     const sEl = card.querySelector(".nexus-sum");
     const cs = sum ? map[sum] : "";
@@ -179,7 +176,6 @@ async function translateMyMods(scan) {
   const texts = [];
   for (const m of mods) {
     byFolder.set(m.folder, m);
-    if (m.name) texts.push(m.name);
     if (m.description) texts.push(String(m.description).trim());
   }
   const map = await trBatch(texts);
@@ -189,9 +185,6 @@ async function translateMyMods(scan) {
   grid.querySelectorAll(".mod-card[data-detail]").forEach(card => {
     const m = byFolder.get(card.dataset.detail);
     if (!m) return;
-    const tEl = card.querySelector(".mod-title");
-    const cn = map[m.name];
-    if (tEl && cn && cn !== m.name) { tEl.textContent = cn; tEl.title = m.name; }
     const dEl = card.querySelector(".mod-desc");
     const d = String(m.description || "").trim();
     const cd = d ? map[d] : "";

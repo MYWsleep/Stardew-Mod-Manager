@@ -1337,10 +1337,10 @@ select.input.select option { background: #1d1915; color: var(--text); }
    3) 去掉侧栏与任务条的大半径 backdrop-filter（滚动时最贵）
    ============================================================ */
 .mod-card, .nexus-card, .dl-card {
-  contain: layout paint style;
+  /* contain 在 WebView2 里会让首屏卡片漏画，别加回来 */
 }
 #mod-grid > .mod-card {
-  content-visibility: auto;
+  /* content-visibility:auto 会让 WebView2 把前几行判成离屏，整块不画 */
   contain-intrinsic-size: auto 152px;
 }
 .mod-card, .nexus-card, .dl-card {
@@ -1361,7 +1361,6 @@ select.input.select option { background: #1d1915; color: var(--text); }
   backdrop-filter: none !important;
   background: rgba(30,24,19,.96) !important;
 }
-#view-mods .mod-grid { will-change: scroll-position; }
 .dl-bar-fill { will-change: width; }
 
 /* brand mark uses the app icon */

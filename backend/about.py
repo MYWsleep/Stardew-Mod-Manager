@@ -1,7 +1,7 @@
 """版本信息、开发者、免责声明与内置使用说明。"""
 from __future__ import annotations
 
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 BUILD_DATE = "2026-11-29"
 DEVELOPER = "MYW"
 APP_NAME_ZH = "星露谷物语 Mod 管理器"
@@ -9,6 +9,12 @@ HOMEPAGE = "https://www.nexusmods.com/stardewvalley"
 
 # 更新记录：[(版本, 日期, [条目...])] —— 前端「关于」页直接用
 CHANGELOG = [
+    ("2.0.4", "2026-11-29", [
+        "修复：Mod 卡片在部分机器上首屏不绘制（WebView2 合成层问题）",
+        "修复：实例名相近时可能拿到同一个 ID，导致两套 Mods 共用一个目录",
+        "改进：我的 Mod 与浏览页只翻译简介，Mod 名保持原文，便于搜索和对站",
+        "改进：滚动条改为细窄低对比样式",
+    ]),
     ("2.0.3", "2026-11-29", [
         "免责声明补上 CurseForge、API Key 存放方式、联网对象与自更新说明",
         "内置使用说明按 2.x 重写：浏览 Mod 双源、体检、多实例、整合包、下载队列",

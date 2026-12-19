@@ -1,6 +1,6 @@
 # 使用说明
 
-> 星露谷物语 Mod 管理器 v2.0.3 · 构建 2026-11-29
+> 星露谷物语 Mod 管理器 v2.0.4 · 构建 2026-11-29
 
 ## 这是什么
 
@@ -112,7 +112,7 @@ SMAPI 装在游戏根目录（StardewModdingAPI.exe），不在 Mods 里，所�
 
 # User Guide
 
-> Stardew Valley Mod Manager v2.0.3
+> Stardew Valley Mod Manager v2.0.4
 
 ## What this is
 

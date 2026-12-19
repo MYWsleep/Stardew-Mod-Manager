@@ -24,10 +24,17 @@ DEFAULT_ID = "default"
 _SLUG_BAD = re.compile(r"[^a-z0-9_-]+")
 
 
-def _new_id(seed: str = "") -> str:
+def _new_id(seed: str = "", taken: set | None = None) -> str:
     base = _SLUG_BAD.sub("-", (seed or "instance").lower()).strip("-")[:18] or "instance"
     stamp = time.strftime("%y%m%d%H%M%S")
-    return f"{base}-{stamp}"
+    taken = taken or set()
+    cand = f"{base}-{stamp}"
+    n = 2
+    # 中文名 slug 后只剩 "instance"，同一秒建两个就会撞号 —— 撞了就往后加序号
+    while cand in taken or dir_of(cand).exists():
+        cand = f"{base}-{stamp}-{n}"
+        n += 1
+    return cand
 
 
 def _default_instance() -> dict:
@@ -146,7 +153,7 @@ def create(name: str, *, clone_from: str = "", note: str = "") -> dict:
     if any(str(i.get("name")) == clean_name for i in data["instances"] if isinstance(i, dict)):
         return {"ok": False, "error": f"已经有叫「{clean_name}」的实例了"}
 
-    inst_id = _new_id(clean_name)
+    inst_id = _new_id(clean_name, {str(i.get("id")) for i in data["instances"] if isinstance(i, dict)})
     target = dir_of(inst_id)
     mods_path = target / "Mods"
     try:

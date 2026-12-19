@@ -6,9 +6,9 @@
 
 **在 Nexus Mods 和 CurseForge 两个站找模组，选中就装进游戏目录。**
 
-版本 2.0.3 · Windows 10/11 x64 · 126 MB · 纯本地运行 · 零遥测
+版本 2.0.4 · Windows 10/11 x64 · 126 MB · 纯本地运行 · 零遥测
 
-[![最新版本](https://img.shields.io/badge/版本-2.0.3-e8b45c)](../../releases/latest)
+[![最新版本](https://img.shields.io/badge/版本-2.0.4-e8b45c)](../../releases/latest)
 [![平台](https://img.shields.io/badge/平台-Windows%20x64-4a90d9)](../../releases/latest)
 [![许可证](https://img.shields.io/badge/许可证-MIT-3da639)](LICENSE)
 
@@ -109,7 +109,7 @@ Nexus Mods 和 CurseForge 在同一个浏览页里切换，搜索框、排序、
 
 ## 安装
 
-1. 从 [Releases](../../releases/latest) 下载 `StardewModManager-2.0.3-setup.exe`
+1. 从 [Releases](../../releases/latest) 下载 `StardewModManager-2.0.4-setup.exe`
 2. 双击安装（约 126 MB，装到 `D:\Programs\StardewModManager` 或你选的位置）
 3. 首次启动会让你读一遍免责声明，读完勾选继续
 4. 设置页填游戏目录（一般能自动检测到 Steam 库）
