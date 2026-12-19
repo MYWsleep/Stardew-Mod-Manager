@@ -299,3 +299,19 @@
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* 应用自更新：关于卡里的检查更新面板 */
+.app-update {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-top: 12px; padding: 11px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(232,190,128,.045);
+}
+.app-update[hidden], .app-update [hidden] { display: none !important; }
+.app-update-msg { font-size: 12.5px; line-height: 1.5; color: var(--text-dim); }
+.app-update-msg.ok { color: var(--green); }
+.app-update-msg.err { color: var(--red); }
+.app-update-sub { font-size: 11.5px; line-height: 1.45; color: var(--text-mute); word-break: break-word; }
+.app-update .tr-track { margin-top: 2px; }
+.app-update .row.tight { margin-top: 2px; flex-wrap: wrap; }
+

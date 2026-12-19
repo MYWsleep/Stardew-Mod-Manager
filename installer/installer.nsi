@@ -5,8 +5,8 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "星露谷物语 Mod 管理器"
-!define APP_VER "2.0.4"
-!define APP_VER4 "2.0.4.0"
+!define APP_VER "2.0.5"
+!define APP_VER4 "2.0.5.0"
 !define APP_EXE "StardewModManager.exe"
 !define PUBLISHER "MYW"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StardewModManager"
@@ -14,7 +14,7 @@
 !define CFG_DIR "$APPDATA\StardewModManager"
 
 Name "${APP_NAME} ${APP_VER}"
-OutFile "C:\Users\User\.dsh\im\smm\site\download\StardewModManager-2.0.4-setup.exe"
+OutFile "C:\Users\User\.dsh\im\smm\site\download\StardewModManager-2.0.5-setup.exe"
 InstallDir "D:\Programs\StardewModManager"
 InstallDirRegKey HKCU "Software\StardewModManager" "InstallDir"
 RequestExecutionLevel user
@@ -188,6 +188,11 @@ Section "主程序" SEC_MAIN
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${REGKEY}" "EstimatedSize" "$0"
+
+  ; 自更新走静默安装时没有完成页，装完直接重新打开管理器
+  ${If} ${Silent}
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
 SectionEnd
 
 UninstPage uninstConfirm

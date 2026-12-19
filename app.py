@@ -1229,6 +1229,13 @@ class Api:
     def update_download(self, url: str, name: str = "") -> dict:
         if not url:
             return {"ok": False, "error": "没有下载地址"}
+        try:
+            from urllib.parse import urlparse
+            u = urlparse(str(url))
+            if u.scheme != "https" or u.hostname != "github.com":
+                return {"ok": False, "error": "更新包地址无效，请重新检查更新"}
+        except Exception:
+            return {"ok": False, "error": "更新包地址无效，请重新检查更新"}
         t = _new_task("selfupdate", name or "StardewModManager-update", url=url,
                       game_path=self._game())
         _start_worker()
@@ -1238,9 +1245,17 @@ class Api:
         """拉起安装包并退出自己。调用后主进程应该马上关。"""
         if not selfupdate.is_frozen():
             return {"ok": False, "error": "开发模式下不自我更新，去跑 build.ps1"}
-        res = selfupdate.apply(installer_path)
+        try:
+            p = Path(installer_path or "").resolve()
+            p.relative_to(DOWNLOAD_DIR.resolve())
+        except Exception:
+            return {"ok": False, "error": "更新包路径无效，请重新下载"}
+        if not p.is_file() or p.suffix.lower() != ".exe":
+            return {"ok": False, "error": "更新包不存在，可能没下载完"}
+        res = selfupdate.schedule_apply(str(p))
         if res.get("ok"):
-            threading.Timer(1.5, lambda: os._exit(0)).start()
+            # 让前端先收到返回结果并显示「即将关闭」，再把主进程腾出来给安装器
+            threading.Timer(0.8, lambda: os._exit(0)).start()
         return res
 
     # ---------- 任务 ----------

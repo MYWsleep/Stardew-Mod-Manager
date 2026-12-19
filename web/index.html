@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>星露谷物语 Mod 管理器</title>
-<link rel="stylesheet" href="style.css?v=204" />
-  <link rel="stylesheet" href="v2.css?v=204" />
+<link rel="stylesheet" href="style.css?v=205" />
+<link rel="stylesheet" href="v2.css?v=205" />
 </head>
 <body>
 <div class="app">
@@ -286,7 +286,17 @@
                 <div class="set-kv"><span>数据去向</span><b>仅本机 · 无遥测</b></div>
               </div>
               <p class="smapi-hint">本软件为个人独立开发作品，与 ConcernedApe、Stardew Valley 官方及 Nexus Mods 无隶属、代理或授权关系。模组版权归各作者所有。</p>
-              <div class="row tight"><button class="btn ghost sm" id="btn-show-disclaimer">查看免责声明</button><button class="btn ghost sm" id="btn-open-guide">使用说明</button></div>
+              <div class="row tight"><button class="btn ghost sm" id="btn-show-disclaimer">查看免责声明</button><button class="btn ghost sm" id="btn-open-guide">使用说明</button><button class="btn ghost sm" id="btn-app-update">检查更新</button></div>
+              <div class="app-update" id="app-update-box" hidden>
+                <div class="app-update-msg" id="app-update-msg"></div>
+                <div class="app-update-sub" id="app-update-sub" hidden></div>
+                <div class="tr-track" id="app-update-track" hidden><div class="tr-fill" id="app-update-fill"></div></div>
+                <div class="row tight">
+                  <button class="btn primary sm" id="btn-app-download" hidden>下载更新</button>
+                  <button class="btn primary sm" id="btn-app-apply" hidden>重启并更新</button>
+                  <button class="btn ghost sm" id="btn-app-release" hidden>查看发布页</button>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -379,8 +389,8 @@
   </div>
 </div>
 
-<script src="i18n.js?v=204"></script>
-<script src="app.js?v=204"></script>
-<script src="v2.js?v=204"></script>
+<script src="i18n.js?v=205"></script>
+<script src="app.js?v=205"></script>
+<script src="v2.js?v=205"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@ const S = {
   pollTimer: null, activeTask: null,
   dlTasks: [], dlTimer: null,
   browseSeq: 0, scan: null, updates: {}, updatesAt: 0,
+  appUpdate: null, appUpdateTask: null, appUpdatePoll: null, appUpdateInstaller: "",
 };
 
 /* 浏览页分类：Nexus 星露谷分类名 -> 中文名（顺序按常见度） */
@@ -1982,6 +1983,17 @@ function bindEvents() {
   if (bsd) bsd.addEventListener("click", () => openGlass("disc"));
   const bog = $("#btn-open-guide");
   if (bog) bog.addEventListener("click", () => openGlass("guide"));
+  const bau = $("#btn-app-update");
+  if (bau) bau.addEventListener("click", appUpdateCheck);
+  const bad = $("#btn-app-download");
+  if (bad) bad.addEventListener("click", appUpdateDownload);
+  const baa = $("#btn-app-apply");
+  if (baa) baa.addEventListener("click", appUpdateApply);
+  const bar = $("#btn-app-release");
+  if (bar) bar.addEventListener("click", () => {
+    const page = S.appUpdate && S.appUpdate.page;
+    if (page) safeApi("open_url", page);
+  });
   [["#disc2-mask", "disc"], ["#guide2-mask", "guide"]].forEach(([sel, kind]) => {
     const mk = $(sel);
     if (mk) mk.addEventListener("click", (e) => { if (e.target === mk) closeGlass(kind); });
@@ -2007,6 +2019,180 @@ async function loadAbout() {
   const b = $("#about-build");
   if (b) b.textContent = r.build || "—";
   return r;
+}
+
+/* ---------- 软件自更新（设置 → 关于） ---------- */
+function appUpdateEls() {
+  return {
+    box: $("#app-update-box"), msg: $("#app-update-msg"), sub: $("#app-update-sub"),
+    track: $("#app-update-track"), fill: $("#app-update-fill"),
+    check: $("#btn-app-update"), dl: $("#btn-app-download"),
+    apply: $("#btn-app-apply"), rel: $("#btn-app-release"),
+  };
+}
+function appUpdateStatus(msg, sub, kind) {
+  const e = appUpdateEls();
+  if (!e.box) return;
+  e.box.hidden = false;
+  if (e.msg) {
+    e.msg.textContent = msg || "";
+    e.msg.className = "app-update-msg" + (kind ? " " + kind : "");
+  }
+  if (e.sub) {
+    e.sub.textContent = sub || "";
+    e.sub.hidden = !sub;
+  }
+}
+function appUpdateReset() {
+  const e = appUpdateEls();
+  if (S.appUpdatePoll) { clearInterval(S.appUpdatePoll); S.appUpdatePoll = null; }
+  S.appUpdateTask = null;
+  S.appUpdateInstaller = "";
+  if (e.track) e.track.hidden = true;
+  if (e.fill) e.fill.style.width = "0%";
+  if (e.dl) { e.dl.hidden = true; e.dl.disabled = false; }
+  if (e.apply) { e.apply.hidden = true; e.apply.disabled = false; }
+  if (e.rel) e.rel.hidden = true;
+  if (e.check) e.check.disabled = false;
+}
+async function appUpdateCheck() {
+  const e = appUpdateEls();
+  if (!e.check || e.check.disabled) return;
+  const old = e.check.textContent;
+  const wasDownloading = !!S.appUpdateTask;
+  if (!wasDownloading) {
+    if (S.appUpdatePoll) { clearInterval(S.appUpdatePoll); S.appUpdatePoll = null; }
+    S.appUpdateTask = null; S.appUpdateInstaller = "";
+    if (e.track) e.track.hidden = true;
+    if (e.fill) e.fill.style.width = "0%";
+    if (e.dl) { e.dl.hidden = true; e.dl.disabled = false; }
+    if (e.apply) { e.apply.hidden = true; e.apply.disabled = false; }
+    if (e.rel) e.rel.hidden = true;
+  }
+  e.check.disabled = true;
+  e.check.textContent = "检查中…";
+  appUpdateStatus("检查中…", "", "");
+  const r = await safeApi("update_check");
+  e.check.disabled = wasDownloading;
+  e.check.textContent = old;
+  if (!r || !r.ok) {
+    const err = (r && r.error) || "检查更新失败";
+    appUpdateStatus(err, "", "err");
+    toast(err, "err");
+    return;
+  }
+  S.appUpdate = r;
+  if (!r.has_update) {
+    appUpdateStatus("已是最新版本 v" + (r.current || ""), "最新 Release：" + (r.latest || "—"), "ok");
+    toast("已是最新版本", "ok");
+    return;
+  }
+  let sub = "当前版本 v" + (r.current || "");
+  if (r.asset && r.asset.size) sub += " · 安装包 " + fmtBytes(r.asset.size);
+  if (r.published) sub += " · 发布 " + r.published;
+  if (r.asset && r.asset.url) {
+    appUpdateStatus("发现新版本 " + (r.latest || ""), sub, "ok");
+    if (e.dl) e.dl.hidden = false;
+    if (e.rel && r.page) e.rel.hidden = false;
+    toast("发现新版本 " + (r.latest || ""), "ok");
+  } else {
+    appUpdateStatus("发现新版本 " + (r.latest || "") + "，但发布页没有可下载的安装包", sub, "err");
+    if (e.rel && r.page) e.rel.hidden = false;
+  }
+}
+async function appUpdateDownload() {
+  const e = appUpdateEls();
+  const info = S.appUpdate;
+  if (!info || !info.has_update || !info.asset || !info.asset.url) return;
+  if (S.appUpdateTask) return;
+  if (e.dl) e.dl.disabled = true;
+  if (e.apply) e.apply.hidden = true;
+  if (e.track) { e.track.hidden = false; e.track.style.display = ""; }
+  if (e.fill) e.fill.style.width = "0%";
+  if (e.check) e.check.disabled = true;
+  appUpdateStatus("正在下载更新 " + (info.latest || "") + "…", "", "");
+  const res = await safeApi("update_download", info.asset.url,
+    info.asset.name || "StardewModManager-setup.exe");
+  if (!res || !res.ok || !res.task || !res.task.id) {
+    if (e.dl) e.dl.disabled = false;
+    if (e.track) e.track.hidden = true;
+    if (e.check) e.check.disabled = false;
+    appUpdateStatus("下载失败：" + ((res && res.error) || "无法启动下载"), "", "err");
+    return;
+  }
+  S.appUpdateTask = res.task.id;
+  if (S.appUpdatePoll) clearInterval(S.appUpdatePoll);
+  S.appUpdatePoll = setInterval(appUpdatePoll, 600);
+  appUpdatePoll();
+}
+function appUpdateStop(msg, sub, kind) {
+  const e = appUpdateEls();
+  if (S.appUpdatePoll) { clearInterval(S.appUpdatePoll); S.appUpdatePoll = null; }
+  S.appUpdateTask = null;
+  if (e.track) e.track.hidden = true;
+  if (e.check) e.check.disabled = false;
+  if (e.dl) e.dl.disabled = false;
+  appUpdateStatus(msg, sub, kind);
+}
+async function appUpdatePoll() {
+  const id = S.appUpdateTask;
+  if (!id) {
+    if (S.appUpdatePoll) { clearInterval(S.appUpdatePoll); S.appUpdatePoll = null; }
+    return;
+  }
+  const e = appUpdateEls();
+  const r = await safeApi("task_status", id);
+  if (S.appUpdateTask !== id) return;
+  const t = r && r.task;
+  if (!t) return;
+  const pct = t.total ? Math.max(0, Math.min(100, Number(t.percent) || 0))
+    : (t.status === "running" ? 0 : 100);
+  if (e.fill) e.fill.style.width = pct + "%";
+  if (t.status === "queued" || t.status === "running") {
+    const sub = t.total
+      ? pct.toFixed(0) + "% · " + fmtBytes(t.done) + " / " + fmtBytes(t.total) +
+        (t.speed ? " · " + fmtSpeed(t.speed) : "")
+      : "";
+    appUpdateStatus("正在下载更新 " + ((S.appUpdate && S.appUpdate.latest) || "") + "…", sub, "");
+    return;
+  }
+  if (t.status === "ok") {
+    const path = t.result && t.result.path;
+    if (!path) { appUpdateStop("下载失败：没有拿到安装包路径", "", "err"); return; }
+    if (S.appUpdatePoll) { clearInterval(S.appUpdatePoll); S.appUpdatePoll = null; }
+    S.appUpdateTask = null;
+    S.appUpdateInstaller = path;
+    if (e.track) e.track.hidden = true;
+    if (e.dl) { e.dl.hidden = true; e.dl.disabled = false; }
+    if (e.apply) { e.apply.hidden = false; e.apply.disabled = false; }
+    if (e.check) e.check.disabled = false;
+    appUpdateStatus("下载完成，可以重启并更新",
+      ((S.appUpdate && S.appUpdate.latest) || "v" + ((S.appUpdate && S.appUpdate.current) || "")) +
+      " · " + fmtBytes(t.result.size || t.done || 0), "ok");
+    toast("更新包下载完成", "ok");
+  } else if (t.status === "cancelled") {
+    appUpdateStop("已取消下载", "", "");
+  } else {
+    appUpdateStop("下载失败：" + (t.error || "未知错误"), "", "err");
+    toast("更新下载失败", "err");
+  }
+}
+async function appUpdateApply() {
+  const e = appUpdateEls();
+  if (!S.appUpdateInstaller) return;
+  if (e.apply) e.apply.disabled = true;
+  if (e.dl) e.dl.hidden = true;
+  if (e.rel) e.rel.hidden = true;
+  appUpdateStatus("正在启动安装程序，管理器即将关闭…", "", "");
+  const r = await safeApi("update_apply", S.appUpdateInstaller);
+  if (!r || !r.ok) {
+    if (e.apply) e.apply.disabled = false;
+    if (e.rel) e.rel.hidden = false;
+    appUpdateStatus("更新失败：" + ((r && r.error) || "无法启动安装程序"), "", "err");
+    toast((r && r.error) || "无法启动安装程序", "err");
+    return;
+  }
+  appUpdateStatus("更新程序已启动，安装完成后会自动重新打开管理器", "", "ok");
 }
 
 function renderDisclaimer(info) {
