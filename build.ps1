@@ -42,6 +42,8 @@ Start-Sleep -Seconds 1
 New-Item -ItemType Directory -Force $work | Out-Null
 
 $ErrorActionPreference = "Continue"
+# Runtime code imports neither PIL nor cryptography: Pillow is only used by installer/gen_assets.py
+# and cryptography is only webview's optional SSL extra, so keep both out of the frozen payload.
 & $py -m PyInstaller --noconfirm --windowed --name StardewModManager `
   --icon "$root\icon.ico" `
   --add-data "$root\web;web" `
@@ -49,6 +51,7 @@ $ErrorActionPreference = "Continue"
   --collect-all ctranslate2 --collect-all sentencepiece `
   --exclude-module torch --exclude-module onnxruntime --exclude-module pandas --exclude-module scipy `
   --exclude-module matplotlib --exclude-module tkinter --exclude-module IPython --exclude-module pytest `
+  --exclude-module PIL --exclude-module cryptography `
   --distpath (Split-Path $out -Parent) --workpath $work --specpath $work `
   "$root\app.py" *> "$work\_build.log"
 if ($LASTEXITCODE -ne 0) {
