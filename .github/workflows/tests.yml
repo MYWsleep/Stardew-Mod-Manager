@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
 
+# Windows runner 的控制台默认 cp1252，测试脚本会 print 中文；强制 UTF-8 模式避免 UnicodeEncodeError。
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+
 jobs:
   backend-tests:
     # 后端测试是纯标准库逻辑（临时目录造假游戏目录），Linux/Windows 都跑；
