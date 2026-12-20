@@ -10,16 +10,22 @@ import re
 import shutil
 import threading
 import time
-import zipfile
 from pathlib import Path
 
-from . import config
+from . import about, config, zipsafe
+from . import download as dl_mod
 
 MODEL_VERSION = "translate-en_zh-1_9"
 MODEL_URLS = (
     "https://argos-net.com/v1/translate-en_zh-1_9.argosmodel",
 )
 REQUIRED = ("model/model.bin", "model/config.json", "sentencepiece.model")
+# 模型包固定 SHA-256（M9）。空串表示尚未固定：此时只做大小/结构校验，不校验哈希。
+# 官方 translate-en_zh-1_9.argosmodel（https://argos-net.com/v1/translate-en_zh-1_9.argosmodel）
+# 的 SHA-256：70,743,021 字节，2026-12-20 实测下载计算。换了模型版本/地址必须同步更新。
+ARCHIVE_SHA256 = "433e7c4f034d87fbe2353161e05f18646d7999452f801a4e1f0378522b9850ab"
+MODEL_ARCHIVE_MAX_TOTAL = 2 * 1024 ** 3
+MODEL_ARCHIVE_MAX_FILES = 4000
 
 BEAM = 5
 CHUNK = 400
@@ -65,21 +71,23 @@ def status() -> dict:
 
 
 def start_download() -> dict:
+    """开始下载模型。状态赋值、建线程、登记 _DL 全程在 _ST_LOCK 内（L13）。"""
     global _DL
     with _ST_LOCK:
         if model_ready():
-            return status()
-        if _DL is not None and _DL.is_alive():
-            return status()
-        _ST.update({"state": "downloading", "got": 0, "total": 0, "error": ""})
-    try:
-        MODELS_ROOT.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        with _ST_LOCK:
-            _ST.update({"state": "error", "error": f"{type(e).__name__}: {e}"})
-        return status()
-    _DL = threading.Thread(target=_download, name="smm-model-download", daemon=True)
-    _DL.start()
+            ready = True
+        else:
+            ready = False
+            if not (_DL is not None and _DL.is_alive()):
+                _ST.update({"state": "downloading", "got": 0, "total": 0, "error": ""})
+                try:
+                    MODELS_ROOT.mkdir(parents=True, exist_ok=True)
+                except OSError as e:
+                    _ST.update({"state": "error", "error": f"{type(e).__name__}: {e}"})
+                else:
+                    t = threading.Thread(target=_download, name="smm-model-download", daemon=True)
+                    _DL = t
+                    t.start()
     return status()
 
 
@@ -95,58 +103,114 @@ def _download() -> None:
                 return
             except Exception as e:  # noqa: BLE001 网络与解压错误都重试
                 last = f"{type(e).__name__}: {e}"
-                time.sleep(1.5 * (attempt + 1))
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
     with _ST_LOCK:
         _ST.update({"state": "error", "error": last})
 
 
-def _fetch(url: str) -> None:
-    import requests
+def _on_progress(done: int, total: int) -> None:
+    with _ST_LOCK:
+        _ST["got"] = int(done)
+        if total:
+            _ST["total"] = int(total)
 
-    pos = ARCHIVE.stat().st_size if ARCHIVE.exists() else 0
-    headers = {"Range": f"bytes={pos}-"} if pos else {}
-    with requests.get(url, headers=headers, stream=True, timeout=(15, 60)) as r:
-        if pos and r.status_code == 200:
-            pos = 0  # 服务器不支持断点续传，从头写
-        elif r.status_code not in (200, 206):
-            raise RuntimeError(f"HTTP {r.status_code}")
-        total = int(r.headers.get("content-length") or 0) + pos
-        with open(ARCHIVE, "ab" if pos else "wb") as f:
-            for chunk in r.iter_content(262144):
-                if not chunk:
-                    continue
-                f.write(chunk)
-                pos += len(chunk)
-                with _ST_LOCK:
-                    _ST["got"] = pos
-                    if total:
-                        _ST["total"] = total
+
+def _fetch(url: str) -> None:
+    """下载模型包。交给统一下载器：断点续传校验 ETag/206/416、原子写 meta、fsync、大小与哈希校验。"""
+    headers = {"User-Agent": f"StardewModManager/{about.APP_VERSION} (+local)"}
+    dl_mod.download(
+        url,
+        ARCHIVE,
+        headers=headers,
+        on_progress=_on_progress,
+        timeout=(15, 60),
+        expected_sha256=(ARCHIVE_SHA256 or None),
+    )
     if not ARCHIVE.exists() or ARCHIVE.stat().st_size < 1024:
+        try:
+            ARCHIVE.unlink()
+        except OSError:
+            pass
         raise RuntimeError("下载内容为空")
 
 
 def _unpack() -> None:
-    tmp = MODELS_ROOT / ("_unpack_" + MODEL_VERSION)
-    if tmp.exists():
-        shutil.rmtree(tmp, ignore_errors=True)
-    with zipfile.ZipFile(ARCHIVE) as z:
-        z.extractall(tmp)
-    src = tmp / MODEL_VERSION
-    if not src.is_dir():
-        dirs = [p for p in tmp.iterdir() if p.is_dir()]
-        if not dirs:
-            raise RuntimeError("模型包结构异常")
-        src = dirs[0]
-    if MODEL_DIR.exists():
-        shutil.rmtree(MODEL_DIR, ignore_errors=True)
-    shutil.move(str(src), str(MODEL_DIR))
-    shutil.rmtree(tmp, ignore_errors=True)
+    """解开模型包并原子换入。任何失败都会删掉 ARCHIVE，下次重试重新完整下载（M9）。"""
+    tmp = MODELS_ROOT / ("_unpack_" + MODEL_VERSION + "_" + str(time.time_ns()))
+    staging: Path | None = None
+    old: Path | None = None
     try:
-        ARCHIVE.unlink()
-    except OSError:
-        pass
-    if not model_ready():
-        raise RuntimeError("模型文件不完整")
+        try:
+            with zipsafe.open_zip(ARCHIVE) as z:
+                infos = zipsafe.check_zip(
+                    z, max_total=MODEL_ARCHIVE_MAX_TOTAL, max_files=MODEL_ARCHIVE_MAX_FILES,
+                    max_single=MODEL_ARCHIVE_MAX_TOTAL)
+                zipsafe.extract_members(
+                    z, tmp, infos=infos, max_total=MODEL_ARCHIVE_MAX_TOTAL,
+                    max_files=MODEL_ARCHIVE_MAX_FILES, max_single=MODEL_ARCHIVE_MAX_TOTAL)
+        except zipsafe.ZipLimitError as e:
+            raise RuntimeError(f"模型包超过安全上限：{e}")
+        except zipsafe.ZipUnsafeError as e:
+            raise RuntimeError(f"模型包不安全：{e}")
+        except Exception as e:
+            raise RuntimeError(f"模型包解压失败：{e}")
+
+        src = tmp / MODEL_VERSION
+        if not src.is_dir():
+            dirs = [p for p in tmp.iterdir() if p.is_dir()]
+            if not dirs:
+                raise RuntimeError("模型包结构异常")
+            src = dirs[0]
+        for rel in REQUIRED:
+            f = src / rel
+            if not f.is_file() or f.stat().st_size <= 0:
+                raise RuntimeError(f"模型包结构异常：缺少 {rel}")
+
+        # 原子换入：先挪到同盘暂存，再换出旧目录、换入新目录；失败恢复旧目录（L6）
+        staging = MODELS_ROOT / f".new-{MODEL_VERSION}-{time.time_ns()}"
+        os.replace(src, staging)
+        old = MODELS_ROOT / f".old-{MODEL_VERSION}-{time.time_ns()}"
+        moved_old = False
+        if MODEL_DIR.exists():
+            os.replace(MODEL_DIR, old)
+            moved_old = True
+        try:
+            os.replace(staging, MODEL_DIR)
+            staging = None
+        except Exception:
+            if moved_old:
+                try:
+                    os.replace(old, MODEL_DIR)
+                    old = None
+                except OSError:
+                    pass
+            raise
+        if old is not None:
+            from . import atomic
+            atomic.remove_tree(old)
+            old = None
+        try:
+            ARCHIVE.unlink()
+        except OSError:
+            pass
+        if not model_ready():
+            raise RuntimeError("模型文件不完整")
+    except Exception:
+        # 坏包/不完整的包不留给下次续传（M9）
+        try:
+            ARCHIVE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    finally:
+        from . import atomic
+        if staging is not None and staging.exists():
+            atomic.remove_tree(staging)
+        if old is not None and old.exists():
+            atomic.remove_tree(old)
+        if tmp.exists():
+            atomic.remove_tree(tmp)
 
 
 def _engine():

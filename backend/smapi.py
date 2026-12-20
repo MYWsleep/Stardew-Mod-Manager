@@ -8,6 +8,8 @@ from pathlib import Path
 
 import requests
 
+from . import about
+
 SMAPI_EXE = "StardewModdingAPI.exe"
 LATEST_API = "https://api.github.com/repos/Pathoschild/SMAPI/releases/latest"
 DOWNLOAD_PAGE = "https://smapi.io/"
@@ -22,29 +24,34 @@ def local_version(game_path: str) -> dict:
         return {"installed": False, "version": "", "path": ""}
 
     version = ""
-    # 1) 从 exe 文件版本信息里读
+    # 1) 从 exe 文件版本信息里读（L19：utf-8 解码 + 单引号按 PowerShell 规则转义）
     try:
+        escaped = str(exe).replace("'", "''")
         out = subprocess.run(
             [
                 "powershell",
                 "-NoProfile",
+                "-NonInteractive",
                 "-Command",
-                f"(Get-Item '{exe}').VersionInfo.FileVersion",
+                f"(Get-Item -LiteralPath '{escaped}').VersionInfo.FileVersion",
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
         )
         version = (out.stdout or "").strip()
     except Exception:
         pass
-    # 2) 从 smapi-internal 的版本文件兜底
+    # 2) 从 smapi-internal 的版本文件兜底（utf-8-sig，旧记事本 BOM）
     if not version:
         for cand in (root / "smapi-internal" / "SMAPI.config.json",):
             if cand.exists():
                 try:
-                    data = json.loads(cand.read_text(encoding="utf-8", errors="ignore"))
-                    version = str(data.get("Version") or data.get("version") or "")
+                    data = json.loads(cand.read_text(encoding="utf-8-sig", errors="ignore"))
+                    if isinstance(data, dict):
+                        version = str(data.get("Version") or data.get("version") or "")
                 except Exception:
                     pass
     return {"installed": True, "version": version, "path": str(exe)}
@@ -54,7 +61,7 @@ def latest_release(timeout: int = 20) -> dict:
     try:
         r = requests.get(
             LATEST_API,
-            headers={"User-Agent": "StardewModManager/1.0", "Accept": "application/vnd.github+json"},
+            headers={"User-Agent": f"StardewModManager/{about.APP_VERSION}", "Accept": "application/vnd.github+json"},
             timeout=timeout,
         )
         if not r.ok:

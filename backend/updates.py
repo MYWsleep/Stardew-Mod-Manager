@@ -7,18 +7,17 @@
 """
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
 from typing import Any
 
-from . import config, nexus
+from . import atomic, config, nexus
 
 CACHE_FILE = config.DATA_DIR / "update_cache.json"
 TTL = 6 * 3600
 MAX_ALIAS = 60
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 
 _VER_SPLIT = re.compile(r"[^0-9A-Za-z]+")
 
@@ -43,21 +42,28 @@ def is_newer(latest: str, installed: str) -> bool:
 
 
 def _read() -> dict:
-    try:
-        raw = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except Exception:
-        return {}
+    with _LOCK:
+        try:
+            raw = atomic.read_json(CACHE_FILE, None)
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
 
 
-def _write(data: dict) -> None:
-    try:
-        config.ensure_dir()
-        tmp = CACHE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(CACHE_FILE)
-    except Exception:
-        pass
+def _write(data: dict) -> bool:
+    """原子写缓存（L5）。失败记日志并返回 False（L9）。"""
+    with _LOCK:
+        try:
+            config.ensure_dir()
+            atomic.write_json(CACHE_FILE, data)
+            return True
+        except Exception as e:
+            try:
+                with open(config.DATA_DIR / "debug.log", "a", encoding="utf-8") as fh:
+                    fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [updates] 写更新缓存失败：{type(e).__name__}: {e}\n")
+            except Exception:
+                pass
+            return False
 
 
 def latest_versions(mod_ids: list[int], api_key: str = "") -> dict[int, dict]:
@@ -196,8 +202,12 @@ def check(installed_mods: list[dict], api_key: str = "", force: bool = False) ->
 
 
 def clear_cache() -> dict:
-    try:
-        CACHE_FILE.unlink()
-    except Exception:
-        pass
-    return {"ok": True}
+    """清空更新缓存。文件已不存在算成功；其余删除失败如实报错（L9）。"""
+    with _LOCK:
+        try:
+            CACHE_FILE.unlink()
+        except FileNotFoundError:
+            return {"ok": True}
+        except OSError as e:
+            return {"ok": False, "error": f"清空更新缓存失败：{e}"}
+        return {"ok": True}

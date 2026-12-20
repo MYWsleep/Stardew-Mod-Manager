@@ -1,12 +1,23 @@
 # -*- coding: utf-8 -*-
 import os
+import re
 from PIL import Image, ImageDraw, ImageFont
 
-SMM = r"C:\Users\User\.dsh\im\smm"
-OUT = os.path.join(SMM, "installer")
-ICON = os.path.join(SMM, "icon.ico")
+# 相对本脚本定位仓库根：既能从任意 cwd 运行，也不依赖某台机器的绝对路径
+OUT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(OUT)
+ICON = os.path.join(ROOT, "icon.ico")
 FONT = r"C:\Windows\Fonts\msyh.ttc"
 FONTB = r"C:\Windows\Fonts\msyhbd.ttc"
+
+def _app_version():
+    """从 backend/about.py 读 APP_VERSION，安装器位图上的版本号不再写死。"""
+    try:
+        with open(os.path.join(ROOT, "backend", "about.py"), encoding="utf-8") as f:
+            m = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', f.read(), re.M)
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
 
 GOLD = (232, 190, 106)
 BG = (20, 17, 12)
@@ -51,7 +62,7 @@ def make_welcome():
         d.text(((W - w) / 2, y), text, font=f, fill=col)
     # bottom rule
     d.line([(28, H - 48), (W - 28, H - 48)], fill=(74, 60, 34))
-    t3 = "1.8.0"
+    t3 = _app_version()
     f3 = ImageFont.truetype(FONT, 10) if os.path.exists(FONT) else f2
     w = d.textlength(t3, font=f3)
     d.text(((W - w) / 2, H - 36), t3, font=f3, fill=(132, 118, 96))

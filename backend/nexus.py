@@ -6,14 +6,21 @@ API Key 申请：https://www.nexusmods.com/users/myaccount?tab=api
 """
 from __future__ import annotations
 
+import hashlib
+import threading
 import time
+from collections import OrderedDict
 from typing import Any
 
 import requests
 
+from . import about
+
 BASE = "https://api.nexusmods.com/v1"
 GAME = "stardewvalley"
-UA = "StardewModManager/1.0 (+local desktop app)"
+UA = f"StardewModManager/{about.APP_VERSION} (+local desktop app)"
+# API 响应缓存上限（条）。按访问顺序淘汰最久未用的条目（L15）。
+_CACHE_MAX = 96
 
 
 class NexusError(Exception):
@@ -27,7 +34,8 @@ class NexusClient:
         self.api_key = (api_key or "").strip()
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": UA, "Accept": "application/json"})
-        self._cache: dict[str, tuple[float, Any]] = {}
+        self._cache: "OrderedDict[str, tuple[float, Any]]" = OrderedDict()
+        self._cache_lock = threading.RLock()
 
     # ---------- 基础 ----------
     def _headers(self) -> dict[str, str]:
@@ -35,14 +43,33 @@ class NexusClient:
             raise NexusError("未配置 Nexus API Key，请到设置页填写")
         return {"apikey": self.api_key}
 
+    def _cache_get(self, key: str, ttl: int):
+        if ttl <= 0:
+            return False, None
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if hit is None:
+                return False, None
+            ts, val = hit
+            if time.monotonic() - ts < ttl:
+                self._cache.move_to_end(key)
+                return True, val
+            self._cache.pop(key, None)
+            return False, None
+
+    def _cache_put(self, key: str, val: Any) -> None:
+        with self._cache_lock:
+            self._cache[key] = (time.monotonic(), val)
+            self._cache.move_to_end(key)
+            while len(self._cache) > _CACHE_MAX:
+                self._cache.popitem(last=False)
+
     def _get(self, path: str, params: dict | None = None, ttl: int = 120) -> Any:
         url = f"{BASE}{path}"
         cache_key = url + repr(sorted((params or {}).items()))
-        now = time.time()
-        if cache_key in self._cache:
-            ts, val = self._cache[cache_key]
-            if now - ts < ttl:
-                return val
+        hit, val = self._cache_get(cache_key, ttl)
+        if hit:
+            return val
         try:
             r = self.session.get(url, headers=self._headers(), params=params, timeout=25)
         except requests.RequestException as e:
@@ -59,7 +86,8 @@ class NexusClient:
             data = r.json()
         except ValueError as e:
             raise NexusError("接口返回了非 JSON 内容") from e
-        self._cache[cache_key] = (now, data)
+        if ttl > 0:
+            self._cache_put(cache_key, data)
         return data
 
     # ---------- 账号 ----------
@@ -260,16 +288,22 @@ class NexusV2:
         if self.api_key:
             headers["apikey"] = self.api_key
         self.session.headers.update(headers)
-        self._cache: dict[str, tuple[float, Any]] = {}
+        self._cache: "OrderedDict[str, tuple[float, Any]]" = OrderedDict()
+        self._cache_lock = threading.RLock()
+        self._cache_max = _CACHE_MAX
         self._game_id: int | None = None
 
     def _post(self, query: str, variables: dict, ttl: int = 120) -> dict:
-        ck = str(hash(query + repr(sorted(variables.items()))))
-        now = time.time()
-        if ck in self._cache:
-            ts, val = self._cache[ck]
-            if now - ts < ttl:
-                return val
+        ck = hashlib.sha1((query + repr(sorted(variables.items()))).encode("utf-8")).hexdigest()
+        if ttl > 0:
+            with self._cache_lock:
+                hit = self._cache.get(ck)
+                if hit is not None:
+                    ts, val = hit
+                    if time.monotonic() - ts < ttl:
+                        self._cache.move_to_end(ck)
+                        return val
+                    self._cache.pop(ck, None)
         try:
             r = self.session.post(GRAPHQL_URL, json={"query": query, "variables": variables}, timeout=30)
         except requests.RequestException as e:
@@ -284,12 +318,21 @@ class NexusV2:
             msg = str(d["errors"][0].get("message", ""))[:200]
             raise NexusError(f"Nexus 返回错误：{msg}")
         data = d.get("data") or {}
-        self._cache[ck] = (now, data)
+        if ttl > 0:
+            with self._cache_lock:
+                self._cache[ck] = (time.monotonic(), data)
+                self._cache.move_to_end(ck)
+                # 除游戏 ID 那条长 TTL 条目外，其余按条数封顶
+                while len(self._cache) > self._cache_max + 1:
+                    self._cache.popitem(last=False)
         return data
 
     def game_id(self) -> int:
         if self._game_id:
             return self._game_id
+        with self._cache_lock:
+            if self._game_id:
+                return self._game_id
         d = self._post(
             '{ game(domainName: "stardewvalley") { id name } }', {}, ttl=86400
         )

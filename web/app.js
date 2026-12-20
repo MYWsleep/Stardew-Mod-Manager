@@ -1962,6 +1962,37 @@ function bindEvents() {
     }
   });
 
+  const btnClearNxKey = $("#btn-clear-key");
+  if (btnClearNxKey) btnClearNxKey.addEventListener("click", async () => {
+    const stt = $("#key-status");
+    const r = await safeApi("clear_api_key", "nexus");
+    if (r && r.ok) {
+      stt.textContent = "已清除 Nexus API Key";
+      stt.className = "key-status ok";
+      const st = await safeApi("get_state");
+      if (st) { S.state = st; applyState(st); }
+    } else {
+      stt.textContent = (r && r.error) || "清除失败";
+      stt.className = "key-status err";
+    }
+  });
+
+  const btnClearCfKey = $("#btn-clear-cf-key");
+  if (btnClearCfKey) btnClearCfKey.addEventListener("click", async () => {
+    const stt = $("#cf-key-status");
+    const r = await safeApi("clear_api_key", "curseforge");
+    if (r && r.ok) {
+      stt.textContent = "已清除 CurseForge API Key";
+      stt.className = "key-status ok";
+      CF_CATS = null;
+      const st = await safeApi("get_state");
+      if (st) { S.state = st; applyState(st); }
+    } else {
+      stt.textContent = (r && r.error) || "清除失败";
+      stt.className = "key-status err";
+    }
+  });
+
   $("#disc-ok").addEventListener("click", async (e) => {
     if (e.currentTarget.disabled) return;
     await safeApi("ack_disclaimer");
@@ -2112,7 +2143,8 @@ async function appUpdateDownload() {
   if (e.check) e.check.disabled = true;
   appUpdateStatus("正在下载更新 " + (info.latest || "") + "…", "", "");
   const res = await safeApi("update_download", info.asset.url,
-    info.asset.name || "StardewModManager-setup.exe");
+    info.asset.name || "StardewModManager-setup.exe",
+    info.asset.size || 0, info.asset.sha256 || "");
   if (!res || !res.ok || !res.task || !res.task.id) {
     if (e.dl) e.dl.disabled = false;
     if (e.track) e.track.hidden = true;

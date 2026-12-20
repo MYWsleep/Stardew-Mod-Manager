@@ -5,16 +5,25 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "星露谷物语 Mod 管理器"
-!define APP_VER "2.0.8"
-!define APP_VER4 "2.0.8.0"
+!define APP_VER "2.0.9"
+!define APP_VER4 "2.0.9.0"
 !define APP_EXE "StardewModManager.exe"
 !define PUBLISHER "MYW"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StardewModManager"
-!define SRC_DIR "D:\Programs\StardewModManager"
+; 路径都相对本脚本：默认取仓库里的 dist\StardewModManager 与 site\download，可用 /DSRC_DIR=... /DOUT_FILE=... 覆盖
+!ifndef SRC_DIR
+  !define SRC_DIR "${__FILEDIR__}\..\dist\StardewModManager"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "${__FILEDIR__}\..\site\download\StardewModManager-${APP_VER}-setup.exe"
+!endif
+!ifndef ICON_FILE
+  !define ICON_FILE "${__FILEDIR__}\..\icon.ico"
+!endif
 !define CFG_DIR "$APPDATA\StardewModManager"
 
 Name "${APP_NAME} ${APP_VER}"
-OutFile "C:\Users\User\.dsh\im\smm\site\download\StardewModManager-2.0.8-setup.exe"
+OutFile "${OUT_FILE}"
 InstallDir "D:\Programs\StardewModManager"
 InstallDirRegKey HKCU "Software\StardewModManager" "InstallDir"
 RequestExecutionLevel user
@@ -30,17 +39,17 @@ VIAddVersionKey "FileVersion" "${APP_VER}"
 VIAddVersionKey "ProductVersion" "${APP_VER}"
 VIAddVersionKey "LegalCopyright" "个人作品，免费提供"
 
-!define MUI_ICON "C:\Users\User\.dsh\im\smm\icon.ico"
-!define MUI_UNICON "C:\Users\User\.dsh\im\smm\icon.ico"
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APP_NAME} ${APP_VER}"
 !define MUI_WELCOMEPAGE_TEXT "这个向导会帮你把 ${APP_NAME} 装到电脑上。$\r$\n$\r$\n软件是个人独立开发、免费提供的工具，用来浏览 Nexus 与 CurseForge 上的星露谷物语模组、下载安装，并管理已装的 SMAPI 模组。$\r$\n$\r$\n点「下一步」继续。"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "请选择安装位置。默认装到 D 盘，如果本机没有 D 盘，换成别的目录即可。"
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_WELCOMEFINISHPAGE_BITMAP "C:\Users\User\.dsh\im\smm\installer\welcome.bmp"
-!define MUI_UNWELCOMEFINISHPAGE_BITMAP "C:\Users\User\.dsh\im\smm\installer\welcome.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${__FILEDIR__}\welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${__FILEDIR__}\welcome.bmp"
 !define MUI_HEADERIMAGE
-!define MUI_HEADERIMAGE_BITMAP "C:\Users\User\.dsh\im\smm\installer\header.bmp"
+!define MUI_HEADERIMAGE_BITMAP "${__FILEDIR__}\header.bmp"
 !define MUI_HEADERIMAGE_BITMAP_NOSTRETCH
 !define MUI_HEADERIMAGE_RIGHT
 

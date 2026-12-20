@@ -22,7 +22,7 @@ import requests
 
 from .about import APP_VERSION
 
-UA = "StardewModManager/2.0 (+local)"
+UA = f"StardewModManager/{APP_VERSION} (+local)"
 DEFAULT_REPO = "MYWsleep/Stardew-Mod-Manager"
 TIMEOUT = 15
 
@@ -102,10 +102,22 @@ def check(repo: str = "", *, current: str = "") -> dict:
             "name": asset.get("name") or "",
             "url": asset.get("browser_download_url") or "",
             "size": int(asset.get("size") or 0),
+            "sha256": str(asset.get("digest") or "").removeprefix("sha256:").strip().lower(),
         }
         if asset
         else None,
     }
+
+
+def _looks_like_exe(p: Path) -> bool:
+    """MZ 头 + 非空（M8）：下载被截断/被替换成网页或压缩包的安装器不拉起。"""
+    try:
+        if not p.is_file() or p.stat().st_size < 64:
+            return False
+        with open(p, "rb") as fh:
+            return fh.read(2) == b"MZ"
+    except OSError:
+        return False
 
 
 def apply(installer_path: str, *, silent: bool = True) -> dict:
@@ -115,6 +127,8 @@ def apply(installer_path: str, *, silent: bool = True) -> dict:
         return {"ok": False, "error": "安装包不存在，可能没下载完"}
     if p.suffix.lower() != ".exe":
         return {"ok": False, "error": "更新包必须是 .exe 安装器"}
+    if not _looks_like_exe(p):
+        return {"ok": False, "error": "更新包不是有效的 Windows 安装器"}
 
     args = [str(p)]
     if silent:
@@ -145,6 +159,8 @@ def schedule_apply(installer_path: str, *, silent: bool = True, delay: float = 2
         return {"ok": False, "error": "安装包不存在，可能没下载完"}
     if p.suffix.lower() != ".exe":
         return {"ok": False, "error": "更新包必须是 .exe 安装器"}
+    if not _looks_like_exe(p):
+        return {"ok": False, "error": "更新包不是有效的 Windows 安装器"}
     if not is_frozen():
         return {"ok": False, "error": "开发模式下不自我更新，去跑 build.ps1"}
     if os.name != "nt":

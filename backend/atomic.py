@@ -18,6 +18,28 @@ from pathlib import Path
 from typing import Any
 
 
+def _replace(src: str | Path, dst: str | Path, *, attempts: int = 8) -> None:
+    """os.replace 的瞬时错误重试版。
+
+    Windows 上杀毒软件实时扫描刚写完的目录/文件时，rename 可能短暂报
+    PermissionError（WinError 5/32/33）。这类错误通常几十毫秒后自愈，
+    这里退避重试几次；其他 OSError 原样抛出。
+    """
+    last: OSError | None = None
+    for i in range(max(1, attempts)):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as e:
+            transient = isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33)
+            if not transient or i + 1 >= attempts:
+                raise
+            last = e
+            time.sleep(min(0.05 * (2 ** i), 0.8))
+    if last is not None:
+        raise last
+
+
 # --------------------------- 文件 ---------------------------
 def write_bytes(path: str | Path, data: bytes) -> Path:
     p = Path(path)
@@ -28,7 +50,7 @@ def write_bytes(path: str | Path, data: bytes) -> Path:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, p)
+        _replace(tmp, p)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -50,10 +72,22 @@ def write_json(path: str | Path, data: Any, *, indent: int = 2) -> Path:
 
 
 def read_json(path: str | Path, default: Any = None) -> Any:
-    """读 JSON；文件不存在或者坏掉都返回 default，不抛异常。"""
+    """读 JSON；文件不存在或者坏掉都返回 default，不抛异常。
+
+    编码：UTF-8（含 BOM）优先，失败回退 GBK（旧版记事本另存的注册表文件）。
+    """
     try:
-        raw = Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        data = Path(path).read_bytes()
+    except OSError:
+        return default
+    try:
+        raw = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            raw = data.decode("gbk")
+        except UnicodeDecodeError:
+            raw = None
+    if raw is None:
         return default
     try:
         return json.loads(raw)
@@ -115,17 +149,17 @@ def copy_tree_atomic(
         else:
             old = _unique_side(d, "old")
         try:
-            os.replace(d, old)
+            _replace(d, old)
         except OSError:
             shutil.rmtree(staging, ignore_errors=True)
             raise
     try:
-        os.replace(staging, d)
+        _replace(staging, d)
     except OSError:
         # 回滚：把旧的换回去
         if old is not None:
             try:
-                os.replace(old, d)
+                _replace(old, d)
             except OSError:
                 pass
         shutil.rmtree(staging, ignore_errors=True)
@@ -135,19 +169,66 @@ def copy_tree_atomic(
     return d
 
 
-def remove_tree(path: str | Path) -> bool:
-    """删目录，只读文件也能删掉（Windows 上常见）。返回是否真的没了。"""
+def is_link(path: str | Path) -> bool:
+    """符号链接或 Windows 目录联接（junction）。"""
     p = Path(path)
+    try:
+        if p.is_symlink():
+            return True
+    except OSError:
+        pass
+    try:
+        return bool(os.path.isjunction(p))  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        return False
+
+
+def _unlink_link(p: Path) -> None:
+    """只删链接本身，绝不进入链接目标。"""
+    if p.is_symlink():
+        try:
+            p.unlink()
+            return
+        except OSError:
+            pass
+    try:
+        os.rmdir(p)  # junction / 空目录
+    except OSError:
+        p.unlink()
+
+
+def remove_tree(path: str | Path) -> bool:
+    """删目录，只读文件也能删掉（Windows 上常见）。返回是否真的没了。
+
+    目标是符号链接/junction 时只删链接本身，不 walk 进目标改权限（L22）。
+    """
+    p = Path(path)
+    if is_link(p):
+        try:
+            _unlink_link(p)
+        except OSError:
+            pass
+        return not p.exists()
     if not p.exists():
         return True
-    shutil.rmtree(p, ignore_errors=True)
-    if p.exists():
-        # 去掉只读属性再试一次
+    if is_link(p):
         try:
-            for root, dirs, files in os.walk(p):
+            _unlink_link(p)
+        except OSError:
+            pass
+        return not p.exists()
+    shutil.rmtree(p, ignore_errors=True)
+    if p.exists() and not is_link(p):
+        # 去掉只读属性再试一次；不跟随目录链接
+        try:
+            for root, dirs, files in os.walk(p, followlinks=False):
+                dirs[:] = [d for d in dirs if not is_link(os.path.join(root, d))]
                 for name in files:
+                    fp = os.path.join(root, name)
+                    if is_link(fp):
+                        continue
                     try:
-                        os.chmod(os.path.join(root, name), 0o666)
+                        os.chmod(fp, 0o666)
                     except OSError:
                         pass
             shutil.rmtree(p, ignore_errors=True)
@@ -167,5 +248,9 @@ def move_into(src: str | Path, dst_dir: str | Path, *, suffix: str = "") -> Path
     while target.exists():
         target = d / f"{name} ({i})"
         i += 1
-    shutil.move(str(s), str(target))
+    try:
+        _replace(s, target)
+    except OSError:
+        # 跨盘移动等 os.replace 不支持的情况退回 shutil.move
+        shutil.move(str(s), str(target))
     return target

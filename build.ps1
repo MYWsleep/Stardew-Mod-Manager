@@ -79,9 +79,10 @@ Write-Host ("files={0} sizeMB={1} exe={2}" -f `
 if ($Nsis) {
     $makensis = if ($env:SMM_MAKENSIS) { $env:SMM_MAKENSIS } else { "makensis" }
     $nsi = Join-Path $root "installer\installer.nsi"
+    New-Item -ItemType Directory -Force (Join-Path $root "site\download") | Out-Null
     Push-Location (Join-Path $root "installer")
     try {
-        & $makensis $nsi
+        & $makensis "/DSRC_DIR=$out" $nsi
         if ($LASTEXITCODE -ne 0) {
             Write-Host "makensis failed" -ForegroundColor Red
             exit 1

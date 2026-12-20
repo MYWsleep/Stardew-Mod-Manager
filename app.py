@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
@@ -14,16 +15,29 @@ import threading
 import time
 import traceback
 import urllib.parse
+import uuid
 from collections import OrderedDict
 from pathlib import Path
 
 import requests
 import webview
 
-from backend import about, config, gamepath, mods as mods_mod, nexus, nxm, smapi, translate as translate_mod, updates as updates_mod, weblogin
+from backend import about, atomic, config, gamepath, mods as mods_mod, nexus, nxm, smapi, translate as translate_mod, updates as updates_mod, weblogin
 from backend import analysis, curseforge, download as download_mod, instances, modpack, selfupdate
 
 APP_TITLE = "星露谷物语 Mod 管理器"
+
+
+def _debug_log(msg: str) -> None:
+    """诊断日志（L9）：以前静默吞掉的失败写到这里，方便排查。"""
+    try:
+        config.ensure_dir()
+        with open(config.DATA_DIR / "debug.log", "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [app] {msg}\n")
+    except Exception:
+        pass
+
+
 if getattr(sys, "frozen", False):
     BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
 else:
@@ -33,8 +47,8 @@ WEB_DIR = BASE_DIR / "web"
 DOWNLOAD_DIR = Path(os.environ.get("SMM_DOWNLOAD_DIR") or (config.DATA_DIR / "downloads"))
 try:
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-except Exception:
-    pass
+except Exception as e:
+    _debug_log(f"创建下载目录失败：{type(e).__name__}: {e}")
 
 
 def _sweep_parts() -> None:
@@ -42,8 +56,8 @@ def _sweep_parts() -> None:
     有元数据未过期的保留，等同名任务重试时续传。"""
     try:
         download_mod.sweep(DOWNLOAD_DIR)
-    except Exception:
-        pass
+    except Exception as e:
+        _debug_log(f"清理下载残留失败：{type(e).__name__}: {e}")
 NXM_QUEUE = config.DATA_DIR / "nxm_queue.jsonl"
 CACHE_MODS = config.DATA_DIR / "cache_mods.json"
 CACHE_BROWSE = config.DATA_DIR / "cache_browse.json"
@@ -51,18 +65,20 @@ CACHE_BROWSE = config.DATA_DIR / "cache_browse.json"
 
 def _cache_read(path: Path) -> dict:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = atomic.read_json(path, None)
         return raw if isinstance(raw, dict) else {}
     except Exception:
         return {}
 
 
-def _cache_write(path: Path, data: dict) -> None:
+def _cache_write(path: Path, data: dict) -> bool:
+    """原子写缓存（L5），失败记日志不静默（L9）。"""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
+        atomic.write_json(path, data)
+        return True
+    except Exception as e:
+        _debug_log(f"写缓存失败 {path.name}：{type(e).__name__}: {e}")
+        return False
 
 
 # ---------- 复用的 Nexus 连接（避免每次浏览都重做 TLS 握手）----------
@@ -131,7 +147,7 @@ class Task:
     def __init__(self, kind: str, label: str, *, mod_id: int = 0,
                  file_id: int = 0, url: str = "", game_path: str = "", note: str = "",
                  mods_root: str = "", payload: dict | None = None):
-        self.id = f"{int(time.time() * 1000)}{len(TASKS):02d}"
+        self.id = uuid.uuid4().hex
         self.kind = kind
         self.label = label
         self.mod_id = int(mod_id or 0)
@@ -201,6 +217,7 @@ class Task:
             "label": self.label,
             "mod_id": self.mod_id,
             "file_id": self.file_id,
+            "mods_root": self.mods_root,
             "note": self.note,
             "total": self.total,
             "done": self.done,
@@ -225,15 +242,23 @@ class Task:
 
 
 TASKS: dict[str, Task] = {}
-TASKS_LOCK = threading.Lock()
+TASKS_LOCK = threading.RLock()   # 可重入：cancel_task 等要在锁内取快照/清理
 WORKER_LOCK = threading.Lock()
 WORKER_BUSY = False
 MAX_KEEP = 60
 
 
 def _new_task(kind: str, label: str, **kw) -> Task:
-    t = Task(kind, label, **kw)
+    """建任务并入队。id 用 uuid（L12）；同 (kind, mod_id, file_id) 的进行中任务复用（M6）。"""
     with TASKS_LOCK:
+        mod_id = int(kw.get("mod_id") or 0)
+        file_id = int(kw.get("file_id") or 0)
+        if kind != "nxm_wait" and (mod_id or file_id):
+            for t in TASKS.values():
+                if (t.kind == kind and t.mod_id == mod_id and t.file_id == file_id
+                        and t.status in ("queued", "running")):
+                    return t
+        t = Task(kind, label, **kw)
         TASKS[t.id] = t
         if len(TASKS) > MAX_KEEP:
             finished = [k for k, v in TASKS.items() if v.status not in ("queued", "running", "waiting")]
@@ -249,21 +274,21 @@ def _queue_snapshot() -> list[dict]:
 
 
 MAX_WORKERS = 3
-WORKER_THREADS = 3          # 实际启动的线程数，随需求增长不超过 MAX_WORKERS
-INSTALL_LOCK = threading.Lock()   # 解压/写 Mods 目录仍然串行：同一个目录不能并发写
+WORKER_THREADS = 0          # 累计启动过的 worker 线程数（只增，用来给线程命名）
+_WORKERS_ALIVE = 0          # 当前存活的 worker 线程数，受 WORKER_LOCK 保护
+INSTALL_LOCK = threading.RLock()   # 解压/写 Mods 目录、实例/设置等写操作共用一把可重入锁
 
 
 def _start_worker() -> None:
-    """按需补足下载线程。下载可以并行，安装阶段由 INSTALL_LOCK 串起来。"""
-    global WORKER_THREADS
+    """按需补足下载线程（L11：存活计数、起线程都在 WORKER_LOCK 内完成）。"""
+    global WORKER_THREADS, _WORKERS_ALIVE, WORKER_BUSY
     with WORKER_LOCK:
-        alive = sum(1 for th in threading.enumerate() if th.name.startswith("sm-worker"))
-        if alive >= MAX_WORKERS:
-            return
-        need = MAX_WORKERS - alive
-    for _ in range(need):
-        WORKER_THREADS += 1
-        threading.Thread(target=_worker_loop, name=f"sm-worker-{WORKER_THREADS}", daemon=True).start()
+        need = MAX_WORKERS - _WORKERS_ALIVE
+        for _ in range(max(0, need)):
+            WORKER_THREADS += 1
+            _WORKERS_ALIVE += 1
+            WORKER_BUSY = True
+            threading.Thread(target=_worker_loop, name=f"sm-worker-{WORKER_THREADS}", daemon=True).start()
 
 
 def _take_queued() -> Task | None:
@@ -281,20 +306,32 @@ def _take_queued() -> Task | None:
 
 
 def _worker_loop() -> None:
-    global WORKER_BUSY
-    while True:
-        task = _take_queued()
-        if task is None:
-            with WORKER_LOCK:
-                WORKER_BUSY = False
-            return
-        try:
-            _run_task(task)
-        except Exception:
-            traceback.print_exc()
-            task.status = "error"
-            task.error = task.error or "任务异常中断"
-            task.finished = time.time()
+    global WORKER_BUSY, _WORKERS_ALIVE
+    try:
+        while True:
+            task = _take_queued()
+            if task is None:
+                with WORKER_LOCK:
+                    # 拿 WORKER_LOCK 后再确认一次队列：防止刚好在两步之间入队的新任务没人接
+                    with TASKS_LOCK:
+                        pending = any(t.status == "queued" for t in TASKS.values())
+                    if not pending:
+                        _WORKERS_ALIVE = max(0, _WORKERS_ALIVE - 1)
+                        WORKER_BUSY = _WORKERS_ALIVE > 0
+                        return
+                continue
+            try:
+                _run_task(task)
+            except Exception:
+                traceback.print_exc()
+                task.status = "error"
+                task.error = task.error or "任务异常中断"
+                task.finished = time.time()
+    except BaseException:
+        with WORKER_LOCK:
+            _WORKERS_ALIVE = max(0, _WORKERS_ALIVE - 1)
+            WORKER_BUSY = _WORKERS_ALIVE > 0
+        raise
 
 
 def _run_task(task: Task) -> None:
@@ -372,8 +409,26 @@ def _run_mod_install(task: Task) -> None:
         task.error = res.get("error") or "安装失败"
 
 
+def _queue_nexus_pending(task: Task, root: str, note: str, name: str, nexus_id: int,
+                        file_id: int = 0) -> bool:
+    """把一个 Nexus 待下载项排进队列：建 nxm_wait 任务，后台线程走浏览器授权取回真实下载地址（H1）。"""
+    if nexus_id <= 0:
+        return False
+    t2 = _new_task(
+        "nxm_wait", name or f"mod {nexus_id}", mod_id=nexus_id, file_id=int(file_id or 0),
+        game_path=task.game_path, mods_root=root, note=note,
+    )
+    with TASKS_LOCK:
+        t2.status = "waiting"
+    threading.Thread(
+        target=_authorize_nexus, args=(t2, nexus_id, name, int(file_id or 0), "", 90.0),
+        name="smm-nxm-auth", daemon=True,
+    ).start()
+    return True
+
+
 def _run_modpack(task: Task) -> None:
-    """导入整合包。带文件的直接解；纯清单的按 Nexus ID 排队下载。"""
+    """导入整合包。带文件的直接解；纯清单的排队下载；CF 失败回退 Nexus。"""
     zip_path = str(task.payload.get("zip_path") or "")
     if not zip_path:
         task.status = "error"
@@ -381,61 +436,100 @@ def _run_modpack(task: Task) -> None:
         return
     root = task.mods_root or instances.active_mods_root(task.game_path)
     task.set_sub(0, done=0, label="读取整合包")
-    res = modpack.import_pack(
-        task.game_path, root, zip_path,
-        only_missing=bool(task.payload.get("only_missing", True)),
-        progress=lambda done, total, label: task.set_sub(total, done=done, label=label),
-    )
+    with INSTALL_LOCK:
+        res = modpack.import_pack(
+            task.game_path, root, zip_path,
+            only_missing=bool(task.payload.get("only_missing", True)),
+            include_disabled=bool(task.payload.get("include_disabled", True)),
+            progress=lambda done, total, label: task.set_sub(total, done=done, label=label),
+            is_cancelled=lambda: task.cancelled,
+        )
     task.result = res
-    if task.cancelled:
+    if task.cancelled or res.get("status") == "cancelled":
         task.status = "cancelled"
         return
-    if not res.get("ok"):
+    state = str(res.get("status") or ("ok" if res.get("ok") else "error"))
+    if state == "error":
         task.status = "error"
-        task.error = res.get("error") or "导入失败"
+        task.error = res.get("error") or next(iter(res.get("errors") or []), "") or "导入失败"
         return
     task.installed = [i.get("folder") for i in (res.get("installed") or []) if i.get("folder")]
     pending = res.get("pending") or []
-    # 清单模式：把缺的丢回队列自己下载（Nexus / CurseForge 各走各的）
+    errors = res.setdefault("errors", [])
     note = f"来自整合包 {res.get('meta', {}).get('name', '')}"
+    queued = 0
     for p in pending:
-        if p.get("source") == "curseforge" and int(p.get("cf_id") or 0) > 0:
-            key = config.load().get("cf_api_key") or ""
-            if not key.strip():
-                res.setdefault("errors", []).append(
-                    f"{p.get('name') or '?'}：来自 CurseForge，需要先在设置里填 CF API Key 才能自动下载")
+        if task.cancelled:
+            break
+        name = str(p.get("name") or p.get("folder") or "?")
+        src = str(p.get("source") or "").strip().lower()
+        cf_id = int(p.get("cf_id") or 0)
+        nx_id = int(p.get("nexus_id") or 0)
+        if src == "curseforge" and cf_id > 0:
+            key = str(config.load().get("cf_api_key") or "").strip()
+            info = None
+            cf_err = ""
+            if not key:
+                cf_err = "来自 CurseForge，需要先在设置里填 CF API Key 才能自动下载"
+            else:
+                try:
+                    info = curseforge.download_url(cf_id, int(p.get("cf_file_id") or 0), key)
+                except curseforge.CFError as e:
+                    cf_err = str(e)
+                except Exception as e:
+                    cf_err = f"{type(e).__name__}: {e}"
+                if info is not None and not info.get("ok"):
+                    cf_err = str(info.get("error") or "拿不到下载地址")
+            if info and info.get("ok") and info.get("url"):
+                fid = int(info.get("id") or p.get("cf_file_id") or 0)   # M23：登记实际下载的 file id
+                _new_task(
+                    "cf", name, mod_id=cf_id, file_id=fid, url=str(info.get("url") or ""),
+                    game_path=task.game_path, mods_root=root, note=note,
+                    payload={"version": str(info.get("version") or p.get("version") or "")},
+                )
+                queued += 1
                 continue
-            try:
-                info = curseforge.download_url(
-                    int(p["cf_id"]), int(p.get("cf_file_id") or 0), key)
-            except curseforge.CFError as e:
-                res.setdefault("errors", []).append(f"{p.get('name') or '?'}：{e}")
+            # CF 失败：有 Nexus ID 就回退 Nexus（M22）
+            if nx_id > 0:
+                if _queue_nexus_pending(task, root, note + "（CurseForge 失败，回退 Nexus 授权下载）", name, nx_id):
+                    queued += 1
                 continue
-            if not info.get("ok"):
-                res.setdefault("errors", []).append(
-                    f"{p.get('name') or '?'}：{info.get('error') or '拿不到下载地址'}")
-                continue
-            _new_task(
-                "cf",
-                p.get("name") or f"CF {p.get('cf_id')}",
-                mod_id=int(p["cf_id"]),
-                file_id=int(p.get("cf_file_id") or 0),
-                url=info.get("url") or "",
-                game_path=task.game_path,
-                mods_root=root,
-                note=note,
-            )
-        else:
-            _new_task(
-                "nexus",
-                p.get("name") or f"mod {p.get('nexus_id')}",
-                mod_id=int(p.get("nexus_id") or 0),
-                game_path=task.game_path,
-                mods_root=root,
-                note=note,
-            )
-    if pending:
+            errors.append(f"{name}：{cf_err or '拿不到下载地址'}")
+            continue
+        if nx_id > 0:
+            if _queue_nexus_pending(task, root, note + "（浏览器授权下载）", name, nx_id, int(p.get("file_id") or 0)):
+                queued += 1
+            continue
+        if cf_id > 0:
+            # 来源不是 curseforge 但有 CF ID：同样走 CF 下载
+            key = str(config.load().get("cf_api_key") or "").strip()
+            info = None
+            if key:
+                try:
+                    info = curseforge.download_url(cf_id, int(p.get("cf_file_id") or 0), key)
+                except Exception as e:
+                    info = None
+            if info and info.get("ok") and info.get("url"):
+                _new_task(
+                    "cf", name, mod_id=cf_id, file_id=int(info.get("id") or p.get("cf_file_id") or 0),
+                    url=str(info.get("url") or ""), game_path=task.game_path, mods_root=root, note=note,
+                    payload={"version": str(info.get("version") or p.get("version") or "")},
+                )
+                queued += 1
+            else:
+                errors.append(f"{name}：来自 CurseForge，需要先在设置里填 CF API Key 才能自动下载")
+            continue
+        errors.append(f"{name}：缺少 Nexus/CurseForge ID，无法自动下载")
+    if queued:
         _start_worker()
+    if task.cancelled:
+        task.status = "cancelled"
+        return
+    if state == "ok" and errors:
+        state = "partial"
+    res["status"] = state
+    res["ok"] = state == "ok"
+    task.error = "；".join(str(e) for e in errors)[:500] if state == "partial" else ""
     task.step = 5
     task.status = "ok"
 
@@ -446,9 +540,28 @@ def _run_selfupdate(task: Task) -> None:
     if not fname.lower().endswith(".exe"):
         fname += ".exe"
     dest = _task_dest(task, fname)
-    dest = _download(task.url, dest, task)
+    dest = _download(
+        task.url, dest, task,
+        expected_size=int(task.payload.get("expected_size") or 0),
+        expected_sha256=str(task.payload.get("sha256") or ""),
+    )
     if task.cancelled:
         task.status = "cancelled"
+        return
+    # M8：至少校验 MZ 头，下载被截断或被换成网页/压缩包时不当作安装包
+    try:
+        with open(dest, "rb") as fh:
+            head = fh.read(2)
+    except OSError:
+        head = b""
+    if head != b"MZ":
+        try:
+            Path(dest).unlink(missing_ok=True)
+        except OSError:
+            pass
+        task.src = ""
+        task.status = "error"
+        task.error = "更新包不是有效的 Windows 安装器"
         return
     task.result = {"path": str(dest), "size": task.done}
     task.step = 5
@@ -480,15 +593,13 @@ def _task_dest(task: Task, fname: str) -> Path:
 
     这样失败重试（哪怕重启软件后重新点）落到同一个 dest，
     backend.download 才能找到 .part 续传。没有 id 的直链用
-    URL 路径的哈希（签名参数会变，不能算进去）。
+    规范化 URL 身份（含 host，去掉签名参数）的哈希（L22/M6）。
     """
     if task.mod_id:
         key = f"{task.kind}_{task.mod_id}_{task.file_id}"
     else:
-        import hashlib
-
-        path = urllib.parse.urlparse(task.url or "").path
-        key = f"{task.kind}_{hashlib.sha1(path.encode()).hexdigest()[:12]}"
+        ident = download_mod.url_identity(task.url or "")
+        key = f"{task.kind}_{hashlib.sha1(ident.encode('utf-8')).hexdigest()[:16]}"
     return DOWNLOAD_DIR / f"{key}_{fname}"
 
 
@@ -525,7 +636,10 @@ def _abort_stream(task: Task) -> None:
             pass
 
 
-def _download(url: str, dest: Path, task: Task) -> Path:
+def _download(url: str, dest: Path, task: Task, *, expected_size: int = 0,
+              expected_sha256: str = "") -> Path:
+    """下载到 dest。固定 Accept-Encoding: identity（M7），只给 Nexus 域名带 Referer/Origin（L22），
+    把期望大小与 SHA-256 传给统一下载器做校验（M8）。"""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -533,9 +647,15 @@ def _download(url: str, dest: Path, task: Task) -> Path:
         ),
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
-        "Referer": "https://www.nexusmods.com/",
-        "Origin": "https://www.nexusmods.com",
+        "Accept-Encoding": "identity",
     }
+    try:
+        host = (urllib.parse.urlparse(str(url)).hostname or "").lower()
+    except Exception:
+        host = ""
+    if host.endswith("nexusmods.com") or host.endswith("nexus-cdn.com"):
+        headers["Referer"] = "https://www.nexusmods.com/"
+        headers["Origin"] = "https://www.nexusmods.com"
     weblogin.dlog("下载开始 url=%s" % str(url)[:150])
     task.part = str(download_mod.part_path(dest))
 
@@ -553,7 +673,9 @@ def _download(url: str, dest: Path, task: Task) -> Path:
     try:
         out = download_mod.download(
             url, dest, headers=headers, on_progress=_on_progress,
-            is_cancelled=lambda: task.cancelled, on_response=_on_response)
+            is_cancelled=lambda: task.cancelled, on_response=_on_response,
+            expected_size=int(expected_size or 0) or None,
+            expected_sha256=str(expected_sha256 or "").strip().lower() or None)
     except Exception:
         if task.cancelled:
             _purge_task_files(task)   # 用户取消：半截文件清干净
@@ -566,6 +688,93 @@ def _download(url: str, dest: Path, task: Task) -> Path:
     return out
 
 
+def _authorize_nexus(task: Task, mod_id: int, label: str = "", file_id: int = 0,
+                     file_name: str = "", timeout: float = 90.0) -> dict:
+    """走内置浏览器取回 Nexus 下载地址，并把任务转成 queued（H1）。
+
+    install_via_browser 与整合包的 Nexus 待下载项共用这一条链路。
+    所有 task 状态变更都在 TASKS_LOCK 内；失败时 task.status='error' 并写明原因。
+    """
+    mid = int(mod_id)
+    label = label or f"mod {mid}"
+
+    def _fail(msg: str, **extra) -> dict:
+        with TASKS_LOCK:
+            task.status = "error"
+            task.error = msg
+            snap = task.snapshot()
+        return {"ok": False, "error": msg, "task": snap, **extra}
+
+    with TASKS_LOCK:
+        if task.cancelled:
+            task.status = "cancelled"
+            task.finished = time.time()
+            return {"ok": False, "cancelled": True, "error": "已取消", "task": task.snapshot()}
+        task.step = 1
+    r = weblogin.BROWSER.navigate(
+        f"https://www.nexusmods.com/{nexus.GAME}/mods/{mid}?tab=files", hidden=True)
+    if not r.get("ok"):
+        return _fail(r.get("error") or "打开页面失败")
+    with TASKS_LOCK:
+        if task.cancelled:
+            task.status = "cancelled"
+            task.finished = time.time()
+            return {"ok": False, "cancelled": True, "error": "已取消", "task": task.snapshot()}
+        task.step = 2
+        task.note = "正在获取下载授权"
+    p = weblogin.BROWSER.fetch_nxm(file_name or "", timeout=timeout)
+    if task.cancelled:
+        with TASKS_LOCK:
+            task.status = "cancelled"
+            task.finished = time.time()
+            return {"ok": False, "cancelled": True, "error": "已取消", "task": task.snapshot()}
+    if not p.get("ok"):
+        msg = p.get("error") or "没取到授权链接"
+        if p.get("cf"):
+            try:
+                weblogin.BROWSER.show()
+            except Exception as e:
+                _debug_log(f"显示 Nexus 窗口失败：{type(e).__name__}: {e}")
+        return _fail(msg, need_verify=bool(p.get("cf")), title=p.get("title", ""))
+    nxm_url = p.get("nxm") or ""
+    parsed = nexus.NexusClient.parse_nxm(nxm_url)
+    if not parsed:
+        return _fail("授权链接格式异常")
+    with TASKS_LOCK:
+        task.note = "换取下载地址"
+    try:
+        key = config.load().get("nexus_api_key", "") or ""
+        real = nexus.NexusClient(key).nxm_download_links(parsed)
+    except nexus.NexusError as e:
+        return _fail(str(e))
+    url = (real[0].get("URI") or real[0].get("uri") or "") if real else ""
+    if not url:
+        return _fail("Nexus 没返回下载地址")
+    name = _name_from_url(url, label)
+    with TASKS_LOCK:
+        if task.cancelled:
+            task.status = "cancelled"
+            task.finished = time.time()
+            return {"ok": False, "cancelled": True, "error": "已取消", "task": task.snapshot()}
+        task.url = url
+        task.label = name
+        task.file_id = int(parsed.get("file_id") or 0)
+        task.kind = "nxm"
+        task.note = "内置浏览器抓取"
+        task.cancelled = False
+        task.done = 0
+        task.total = 0
+        task.step = 3
+        task.status = "queued"
+        snap = task.snapshot()
+    _start_worker()
+    return {
+        "ok": True, "queued": True, "task": snap,
+        "cf_waited": p.get("cf_waited", 0),
+        "total_files": p.get("total_files", 0),
+    }
+
+
 # ============================ JS API ============================
 def _first_window():
     """取当前窗口。不要把它存成 Api 的属性：pywebview 会遍历 js_api 实例的属性做
@@ -576,6 +785,57 @@ def _first_window():
         return None
 
 
+def _cfg_set(key: str, value) -> dict:
+    """事务式改一个配置项（锁内读-改-写，M10）。值没变就不写盘。"""
+    def _fn(cfg: dict):
+        if cfg.get(key) == value:
+            return False
+        cfg[key] = value
+        return True
+
+    return config.update(_fn)
+
+
+def _task_mod_roots(t: Task) -> list[Path]:
+    """任务装的 Mod 可能落在的目录：它自己的 mods_root（缺省回退游戏目录）下的 Mods 与 Mods.disabled。"""
+    gp = t.game_path or (config.load().get("game_path") or "")
+    root = t.mods_root or ""
+    if not root and not gamepath.is_valid_game_dir(gp):
+        return []
+    try:
+        rr = mods_mod.roots(gp, root)
+        return [rr["mods"], rr["disabled"]]
+    except Exception:
+        return []
+
+
+def _task_uses_instance(t: Task, inst_id: str) -> bool:
+    """任务是否正在使用某个实例（M30：删实例前检查）。"""
+    if not t.mods_root:
+        return False
+    try:
+        mr = os.path.normcase(os.path.abspath(t.mods_root))
+    except Exception:
+        return False
+    try:
+        item = instances.get(inst_id)
+    except Exception:
+        item = None
+    if item:
+        mp = str(item.get("mods_path") or "")
+        if mp:
+            try:
+                if os.path.normcase(os.path.abspath(mp)) == mr:
+                    return True
+            except Exception:
+                pass
+    try:
+        d = os.path.normcase(os.path.abspath(str(instances.dir_of(inst_id))))
+    except Exception:
+        return False
+    return mr == d or mr.startswith(d + os.sep)
+
+
 class Api:
     def __init__(self):
         self._cfg = config.load()
@@ -583,24 +843,29 @@ class Api:
 
     # ---------- 基础 ----------
     def get_state(self) -> dict:
-        self._cfg = config.load()
-        gp = self._cfg.get("game_path") or ""
         detect = gamepath.detect()
-        if not gamepath.is_valid_game_dir(gp) and detect["found"]:
-            gp = detect["primary"]
-            self._cfg["game_path"] = gp
-            config.save(self._cfg)
+
+        def _apply(cfg: dict):
+            gp0 = cfg.get("game_path") or ""
+            if not gamepath.is_valid_game_dir(gp0) and detect["found"]:
+                cfg["game_path"] = detect["primary"]
+                return True
+            return False
+
+        self._cfg = config.update(_apply)
+        cfg = self._cfg
+        gp = cfg.get("game_path") or ""
         return {
             "config": {
                 "game_path": gp,
-                "has_api_key": bool(self._cfg.get("nexus_api_key")),
-                "has_cf_key": bool(self._cfg.get("cf_api_key")),
-                "update_repo": self._cfg.get("update_repo", ""),
-                "auto_backup": bool(self._cfg.get("auto_backup", True)),
-                "confirm_delete": bool(self._cfg.get("confirm_delete", True)),
-                "theme": self._cfg.get("theme", "dark"),
-                "lang": self._cfg.get("lang", "zh-CN"),
-                "view_mode": self._cfg.get("view_mode", "grid"),
+                "has_api_key": bool(cfg.get("nexus_api_key")),
+                "has_cf_key": bool(cfg.get("cf_api_key")),
+                "update_repo": cfg.get("update_repo", ""),
+                "auto_backup": bool(cfg.get("auto_backup", True)),
+                "confirm_delete": bool(cfg.get("confirm_delete", True)),
+                "theme": cfg.get("theme", "dark"),
+                "lang": cfg.get("lang", "zh-CN"),
+                "view_mode": cfg.get("view_mode", "grid"),
             },
             "mods_cache": _cache_read(CACHE_MODS),
             "browse_cache": _cache_read(CACHE_BROWSE),
@@ -610,6 +875,9 @@ class Api:
             "nxm_registered": nxm.is_registered(),
             "app_version": about.APP_VERSION,
             "instances": instances.list_instances(gp) if gp else {"ok": True, "instances": []},
+            # H9：config.json 损坏时已备份为 .broken 并回默认，把提示带给前端
+            "config_warning": getattr(config, "LAST_WARNING", "") or "",
+            "config_backup": str(getattr(config, "LAST_BACKUP", "") or ""),
         }
 
     def detect_game(self) -> dict:
@@ -625,27 +893,74 @@ class Api:
         path = res[0] if isinstance(res, (list, tuple)) else res
         if not gamepath.is_valid_game_dir(path):
             return {"ok": False, "error": "这个目录里没有 Stardew Valley.exe"}
-        self._cfg = config.load()
-        self._cfg["game_path"] = path
-        config.save(self._cfg)
+        self._cfg = _cfg_set("game_path", path)
         return {"ok": True, "path": path}
 
     def set_game_path(self, path: str) -> dict:
-        if not gamepath.is_valid_game_dir(path):
+        if not isinstance(path, str) or not gamepath.is_valid_game_dir(path):
             return {"ok": False, "error": "这个目录里没有 Stardew Valley.exe"}
-        self._cfg = config.load()
-        self._cfg["game_path"] = path
-        config.save(self._cfg)
+        self._cfg = _cfg_set("game_path", path)
         return {"ok": True, "path": path}
 
     def save_settings(self, patch: dict) -> dict:
-        self._cfg = config.load()
-        for k, v in (patch or {}).items():
-            if k in ("game_path", "nexus_api_key", "cf_api_key", "update_repo", "theme",
-                     "auto_backup", "confirm_delete", "lang", "view_mode"):
-                self._cfg[k] = v
-        config.save(self._cfg)
+        """保存设置（M10：走 config.update 锁内读改写；L22：game_path 必须有效；密钥只收字符串）。"""
+        patch = dict(patch) if isinstance(patch, dict) else {}
+        allowed = ("game_path", "nexus_api_key", "cf_api_key", "update_repo", "theme",
+                   "auto_backup", "confirm_delete", "lang", "view_mode")
+        if "game_path" in patch:
+            gv = patch.get("game_path")
+            if gv is None:
+                gv = ""
+            if not isinstance(gv, str):
+                return {"ok": False, "error": "游戏目录无效"}
+            gv = gv.strip()
+            if gv and not gamepath.is_valid_game_dir(gv):
+                return {"ok": False, "error": "这个目录里没有 Stardew Valley.exe"}
+            patch["game_path"] = gv
+
+        # M11：用户显式提交空 Key = 主动清除；必须走 clear_secret，
+        # 否则“解不开的旧密文”会在下一次保存时原样写回（复活）。
+        for _sk in ("nexus_api_key", "cf_api_key"):
+            if _sk in patch:
+                _sv = patch.get(_sk)
+                _sv = _sv.strip() if isinstance(_sv, str) else ""
+                patch[_sk] = _sv
+                if _sv == "":
+                    config.clear_secret(_sk)
+
+        def _apply(cfg: dict):
+            changed = False
+            for k in allowed:
+                if k not in patch:
+                    continue
+                v = patch.get(k)
+                if k in ("nexus_api_key", "cf_api_key"):
+                    v = v.strip() if isinstance(v, str) else ""
+                elif k == "update_repo":
+                    v = v.strip() if isinstance(v, str) else ""
+                elif k in ("auto_backup", "confirm_delete"):
+                    v = bool(v)
+                elif k in ("theme", "lang", "view_mode"):
+                    v = v if isinstance(v, str) and v else cfg.get(k)
+                if cfg.get(k) != v:
+                    cfg[k] = v
+                    changed = True
+            return changed
+
+        self._cfg = config.update(_apply)
         return {"ok": True}
+
+    def clear_api_key(self, which: str = "") -> dict:
+        """M11：显式清除已保存的 API Key（含解不开的旧密文），不留复活后门。"""
+        w = str(which or "").strip().lower()
+        key = {"nexus": "nexus_api_key", "curseforge": "cf_api_key", "cf": "cf_api_key"}.get(w)
+        if not key:
+            return {"ok": False, "error": "未知的 API Key 类型"}
+        try:
+            self._cfg = config.clear_secret(key)
+            return {"ok": True, "key": key}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     # ---------- Nexus ----------
     def _client(self) -> nexus.NexusClient:
@@ -658,9 +973,7 @@ class Api:
             c = nexus.NexusClient(key)
             info = c.validate_key()
             if api_key:
-                cfg = config.load()
-                cfg["nexus_api_key"] = key.strip()
-                config.save(cfg)
+                self._cfg = _cfg_set("nexus_api_key", key.strip())
             return {"ok": True, **info}
         except nexus.NexusError as e:
             return {"ok": False, "error": str(e)}
@@ -736,7 +1049,8 @@ class Api:
         if not gamepath.is_valid_game_dir(gp):
             return {"ok": False, "error": "未设置有效的游戏路径"}
         try:
-            data = mods_mod.scan(gp)
+            root = self._mods_root(gp)   # M30：跟随当前激活实例
+            data = mods_mod.scan(gp, root)
             r = updates_mod.check(data.get("mods") or [],
                                   config.load().get("nexus_api_key", ""), force=bool(force))
             return {"ok": True, **r}
@@ -748,7 +1062,11 @@ class Api:
         gp = config.load().get("game_path") or ""
         if not gamepath.is_valid_game_dir(gp):
             return {"ok": False, "error": "未设置有效的游戏路径"}
-        data = mods_mod.scan(gp)
+        try:
+            root = self._mods_root(gp)   # M30：跟随当前激活实例
+            data = mods_mod.scan(gp, root)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
         m = next((x for x in (data.get("mods") or []) if x.get("folder") == folder), None)
         if not m:
             return {"ok": False, "error": "找不到这个模组"}
@@ -763,7 +1081,7 @@ class Api:
         if not info:
             return {"ok": False, "error": "已经是最新版本"}
         res = self.install_via_browser(nid, m.get("name") or "", int(info.get("file_id") or 0),
-                                       str(info.get("file_name") or ""))
+                                       str(info.get("file_name") or ""), mods_root=root)
         if isinstance(res, dict):
             res["latest"] = info.get("latest")
         return res
@@ -831,7 +1149,8 @@ class Api:
         }
 
     def install_via_browser(self, mod_id: int, mod_name: str = "", file_id: int = 0,
-                            file_name: str = "", timeout: float = 90.0) -> dict:
+                            file_name: str = "", timeout: float = 90.0,
+                            mods_root: str | None = None) -> dict:
         """一体化：开窗 → 打开 mod 页 → 等 CF → 取 nxm → 换地址 → 入队。"""
         gp = config.load().get("game_path") or ""
         if not gamepath.is_valid_game_dir(gp):
@@ -839,79 +1158,16 @@ class Api:
 
         mid = int(mod_id)
         label = mod_name or f"mod {mid}"
+        root = self._mods_root(gp) if mods_root is None else mods_root
 
-        # 建占位任务，让下载页立刻有反馈
+        # 建占位任务，让下载页立刻有反馈；mods_root 随任务保存（M30）
         task = _new_task(
             "nxm_wait", label, mod_id=mid, file_id=int(file_id or 0), game_path=gp,
-            note="正在打开 Nexus 页面（首次需过人机验证）",
+            mods_root=root, note="正在打开 Nexus 页面（首次需过人机验证）",
         )
-        task.status = "waiting"
-
-        task.step = 1
-        r = self.open_nexus_mod(mid, hidden=True)
-        if not r.get("ok"):
-            task.status = "error"
-            task.error = r.get("error") or "打开页面失败"
-            return {"ok": False, "error": task.error, "task": task.snapshot()}
-
-        task.step = 2
-        task.note = "正在获取下载授权"
-        p = weblogin.BROWSER.fetch_nxm(file_name or "", timeout=timeout)
-
-        if not p.get("ok"):
-            task.status = "error"
-            task.error = p.get("error") or "没取到授权链接"
-            if p.get("cf"):
-                try:
-                    weblogin.BROWSER.show()
-                except Exception:
-                    pass
-            return {
-                "ok": False,
-                "need_verify": bool(p.get("cf")),
-                "error": task.error,
-                "task": task.snapshot(),
-                "title": p.get("title", ""),
-            }
-
-        nxm = p.get("nxm") or ""
-        parsed = nexus.NexusClient.parse_nxm(nxm)
-        if not parsed:
-            task.status = "error"
-            task.error = "授权链接格式异常"
-            return {"ok": False, "error": "授权链接格式异常", "task": task.snapshot()}
-
-        task.note = "换取下载地址"
-        try:
-            real = self._client().nxm_download_links(parsed)
-        except nexus.NexusError as e:
-            task.status = "error"
-            task.error = str(e)
-            return {"ok": False, "error": str(e), "task": task.snapshot()}
-
-        url = (real[0].get("URI") or real[0].get("uri") or "") if real else ""
-        if not url:
-            task.status = "error"
-            task.error = "Nexus 没返回下载地址"
-            return {"ok": False, "error": "Nexus 没返回下载地址", "task": task.snapshot()}
-
-        name = _name_from_url(url, label)
-        task.url = url
-        task.label = name
-        task.file_id = parsed["file_id"]
-        task.kind = "nxm"
-        task.note = "内置浏览器抓取"
-        task.cancelled = False
-        task.done = 0
-        task.total = 0
-        task.step = 3
-        task.status = "queued"
-        _start_worker()
-        return {
-            "ok": True, "queued": True, "task": task.snapshot(),
-            "cf_waited": p.get("cf_waited", 0),
-            "total_files": p.get("total_files", 0),
-        }
+        with TASKS_LOCK:
+            task.status = "waiting"
+        return _authorize_nexus(task, mid, label, int(file_id or 0), file_name or "", timeout)
 
     def grab_from_browser(self, mod_name: str = "", timeout: float = 80.0) -> dict:
         """从当前打开的 Nexus 页面抓链接并下载。"""
@@ -938,24 +1194,27 @@ class Api:
             return {"ok": False, "error": "Nexus 没返回下载地址"}
 
         name = _name_from_url(url, mod_name or f"mod {parsed['mod_id']}")
+        waiter = None
         with TASKS_LOCK:
             waiter = next(
                 (t for t in TASKS.values()
-                 if t.status == "waiting" and t.mod_id == parsed["mod_id"]),
+                 if t.kind == "nxm_wait" and t.status == "waiting"
+                 and t.mod_id == parsed["mod_id"]),
                 None,
             )
-        if waiter:
-            waiter.url = url
-            waiter.label = name
-            waiter.file_id = parsed["file_id"]
-            waiter.kind = "nxm"
-            waiter.note = "内置浏览器抓取"
-            waiter.status = "queued"
-            task = waiter
-        else:
+            if waiter:
+                waiter.url = url
+                waiter.label = name
+                waiter.file_id = parsed["file_id"]
+                waiter.kind = "nxm"
+                waiter.note = "内置浏览器抓取"
+                waiter.status = "queued"
+                task = waiter
+        if not waiter:
+            # 没有占位任务：mods_root 记为当前激活实例（M30）
             task = _new_task(
                 "nxm", name, mod_id=parsed["mod_id"], file_id=parsed["file_id"],
-                url=url, game_path=gp, note="内置浏览器抓取",
+                url=url, game_path=gp, mods_root=self._mods_root(gp), note="内置浏览器抓取",
             )
         _start_worker()
         return {"ok": True, "queued": True, "task": task.snapshot(),
@@ -979,28 +1238,31 @@ class Api:
         url_dl = links[0].get("URI") or links[0].get("uri") or ""
         name = links[0].get("name") or f"nexus_{parsed['mod_id']}"
 
-        # 把对应的等待任务转成正式下载任务
+        # 把对应的等待任务转成正式下载任务（保留它建时记录的 mods_root）
+        waiter = None
         with TASKS_LOCK:
             waiter = next(
                 (t for t in TASKS.values()
                  if t.kind == "nxm_wait" and t.mod_id == parsed["mod_id"] and t.status == "waiting"),
                 None,
             )
-        if waiter:
-            waiter.url = url_dl
-            waiter.label = name
-            waiter.file_id = parsed["file_id"]
-            waiter.kind = "nxm"
-            waiter.note = "浏览器授权下载"
-            waiter.status = "queued"
-            task = waiter
-        else:
+            if waiter:
+                waiter.url = url_dl
+                waiter.label = name
+                waiter.file_id = parsed["file_id"]
+                waiter.kind = "nxm"
+                waiter.note = "浏览器授权下载"
+                waiter.status = "queued"
+                task = waiter
+        if not waiter:
             task = _new_task("nxm", name, mod_id=parsed["mod_id"],
                              file_id=parsed["file_id"], url=url_dl, game_path=gp,
-                             note="浏览器授权下载")
+                             mods_root=self._mods_root(gp), note="浏览器授权下载")
 
         _start_worker()
-        return {"ok": True, "queued": True, "task": task.snapshot(), "parsed": parsed}
+        with TASKS_LOCK:
+            snap = task.snapshot()
+        return {"ok": True, "queued": True, "task": snap, "parsed": parsed}
 
     def register_nxm(self) -> dict:
         return nxm.register()
@@ -1013,17 +1275,18 @@ class Api:
         return config.load().get("game_path") or ""
 
     def _mods_root(self, gp: str = "") -> str:
-        """当前激活实例的 Mods 目录；没建实例就是空（=游戏目录下的 Mods）。"""
+        """当前激活实例的 Mods 目录；没建实例就是空（=游戏目录下的 Mods）。
+
+        M17：实例注册表损坏时让它把错误抛给调用方（各 Api 方法自己转成 {"ok": False, "error": ...}），
+        不再静默当作「没有实例」去读写默认 Mods。
+        """
         gp = gp or self._game()
-        try:
-            return instances.active_mods_root(gp) or ""
-        except Exception:
-            return ""
+        return instances.active_mods_root(gp) or ""
 
     def scan_mods(self) -> dict:
         gp = self._game()
-        root = self._mods_root(gp)
         try:
+            root = self._mods_root(gp)
             data = mods_mod.scan(gp, root)
             _cache_write(CACHE_MODS, {"ts": int(time.time()), "data": data})
             return {"ok": True, **data}
@@ -1033,8 +1296,8 @@ class Api:
     def mods_analyze(self, include_files: bool = False) -> dict:
         """依赖解析 + 冲突检测，独立于扫描再跑一遍（前端『体检』按钮）。"""
         gp = self._game()
-        root = self._mods_root(gp)
         try:
+            root = self._mods_root(gp)
             data = mods_mod.scan(gp, root, analyze_files=bool(include_files))
             return {"ok": True, "report": data.get("report") or analysis.analyze([]),
                     "total": data.get("total", 0)}
@@ -1048,30 +1311,42 @@ class Api:
         return {"ok": True, "cache": _cache_read(CACHE_BROWSE)}
 
     def toggle_mod(self, folder: str, enabled: bool) -> dict:
-        return mods_mod.set_enabled(self._game(), folder, bool(enabled), mods_root=self._mods_root())
+        with INSTALL_LOCK:   # M30：与安装共用同一把锁，避免边装边启停
+            try:
+                return mods_mod.set_enabled(self._game(), folder, bool(enabled), mods_root=self._mods_root())
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def delete_mod(self, folder: str, to_backup: bool = True) -> dict:
-        return mods_mod.delete_mod(self._game(), folder, to_backup=bool(to_backup),
-                                   mods_root=self._mods_root())
+        with INSTALL_LOCK:
+            try:
+                return mods_mod.delete_mod(self._game(), folder, to_backup=bool(to_backup),
+                                           mods_root=self._mods_root())
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def mods_batch(self, folders: list, action: str = "toggle", enabled: bool = False,
                    to_backup: bool = True) -> dict:
-        """批量开关 / 批量删除。前端多选后一次调，避免 N 次往返。"""
-        gp, root = self._game(), self._mods_root()
+        """批量开关 / 批量删除。前端多选后一次调，避免 N 次往返。整批持 INSTALL_LOCK（M30）。"""
         done, failed = [], []
-        for f in (folders or []):
+        with INSTALL_LOCK:
             try:
-                if action == "toggle":
-                    r = mods_mod.set_enabled(gp, f, bool(enabled), mods_root=root)
-                elif action == "delete":
-                    r = mods_mod.delete_mod(gp, f, to_backup=bool(to_backup), mods_root=root)
-                else:
-                    r = {"ok": False, "error": f"不认识的批量操作 {action}"}
+                gp, root = self._game(), self._mods_root()
             except Exception as e:
-                r = {"ok": False, "error": str(e)}
-            (done if r.get("ok") else failed).append(
-                {"folder": f, "error": r.get("error", "")} if not r.get("ok") else {"folder": f}
-            )
+                return {"ok": False, "error": str(e), "done": [], "failed": [], "count": 0, "failed_count": 0}
+            for f in (folders or []):
+                try:
+                    if action == "toggle":
+                        r = mods_mod.set_enabled(gp, f, bool(enabled), mods_root=root)
+                    elif action == "delete":
+                        r = mods_mod.delete_mod(gp, f, to_backup=bool(to_backup), mods_root=root)
+                    else:
+                        r = {"ok": False, "error": f"不认识的批量操作 {action}"}
+                except Exception as e:
+                    r = {"ok": False, "error": str(e)}
+                (done if r.get("ok") else failed).append(
+                    {"folder": f, "error": r.get("error", "")} if not r.get("ok") else {"folder": f}
+                )
         return {"ok": not failed, "done": done, "failed": failed,
                 "count": len(done), "failed_count": len(failed)}
 
@@ -1102,14 +1377,20 @@ class Api:
         gp = self._game()
         if not gamepath.is_valid_game_dir(gp):
             return {"ok": False, "error": "未设置有效的游戏路径"}
-        root = self._mods_root(gp)
         results = []
-        for f in res:
-            if str(f).lower().endswith(".zip"):
-                with INSTALL_LOCK:
-                    results.append(mods_mod.install_zip(gp, str(f), backup=True, mods_root=root))
-            else:
-                results.append({"ok": False, "error": f"{Path(f).name} 不是 zip 文件"})
+        with INSTALL_LOCK:
+            try:
+                root = self._mods_root(gp)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            for f in res:
+                if str(f).lower().endswith(".zip"):
+                    try:
+                        results.append(mods_mod.install_zip(gp, str(f), backup=True, mods_root=root))
+                    except Exception as e:
+                        results.append({"ok": False, "error": f"{type(e).__name__}: {e}"})
+                else:
+                    results.append({"ok": False, "error": f"{Path(f).name} 不是 zip 文件"})
         return {"ok": any(r.get("ok") for r in results), "results": results}
 
     def install_from_path(self, zip_path: str) -> dict:
@@ -1117,38 +1398,77 @@ class Api:
         if not gamepath.is_valid_game_dir(gp):
             return {"ok": False, "error": "未设置有效的游戏路径"}
         with INSTALL_LOCK:
-            return mods_mod.install_zip(gp, zip_path, backup=True, mods_root=self._mods_root(gp))
+            try:
+                return mods_mod.install_zip(gp, zip_path, backup=True, mods_root=self._mods_root(gp))
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     # ---------- 实例 ----------
     def inst_list(self) -> dict:
         return instances.list_instances(self._game())
 
     def inst_create(self, name: str, clone_from: str = "", note: str = "") -> dict:
-        return instances.create(name, clone_from=clone_from, note=note, game_path=self._game())
+        with INSTALL_LOCK:
+            try:
+                return instances.create(name, clone_from=clone_from, note=note, game_path=self._game())
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def inst_rename(self, inst_id: str, name: str) -> dict:
-        return instances.rename(inst_id, name)
+        with INSTALL_LOCK:
+            try:
+                return instances.rename(inst_id, name)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def inst_note(self, inst_id: str, note: str) -> dict:
-        return instances.set_note(inst_id, note)
+        with INSTALL_LOCK:
+            try:
+                return instances.set_note(inst_id, note)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def inst_switch(self, inst_id: str) -> dict:
-        res = instances.activate(inst_id)
-        if res.get("ok"):
-            _cache_write(CACHE_MODS, {"ts": int(time.time()), "data": {}})
-        return res
+        with INSTALL_LOCK:
+            try:
+                res = instances.activate(inst_id)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            if res.get("ok"):
+                _cache_write(CACHE_MODS, {"ts": int(time.time()), "data": {}})
+            return res
 
     def inst_delete(self, inst_id: str, purge: bool = False) -> dict:
-        return instances.remove(inst_id, purge=bool(purge))
+        with INSTALL_LOCK:
+            # M30：还有任务在该实例上排队/下载/安装时不允许删
+            with TASKS_LOCK:
+                busy = any(
+                    t.status in ("queued", "running", "waiting") and _task_uses_instance(t, inst_id)
+                    for t in TASKS.values()
+                )
+            if busy:
+                return {"ok": False, "error": "还有任务在使用这个实例，请先取消或等待完成"}
+            try:
+                return instances.remove(inst_id, purge=bool(purge))
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def inst_duplicate(self, inst_id: str, name: str = "") -> dict:
-        return instances.duplicate(inst_id, name, game_path=self._game())
+        with INSTALL_LOCK:
+            try:
+                return instances.duplicate(inst_id, name, game_path=self._game())
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     def inst_launch(self, inst_id: str = "") -> dict:
         """用当前（或指定）实例的 Mods 启动游戏。"""
-        items = (instances.list_instances(self._game()).get("instances") or [])
-        target = inst_id or next((i["id"] for i in items if i.get("active")), "")
-        return instances.launch(self._game(), target)
+        with INSTALL_LOCK:
+            try:
+                items = (instances.list_instances(self._game()).get("instances") or [])
+                target = inst_id or next((i["id"] for i in items if i.get("active")), "")
+                return instances.launch(self._game(), target)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
     # ---------- 整合包 ----------
     def modpack_export(self, name: str = "", include_files: bool = False,
@@ -1172,10 +1492,11 @@ class Api:
         t.started = time.time()
         t.step = 3
         try:
-            r = modpack.export_pack(
-                gp, self._mods_root(gp), out, name=name, include_files=bool(include_files),
-                include_disabled=bool(include_disabled),
-            )
+            with INSTALL_LOCK:   # M30：导出与安装互斥，避免读到写到一半的 Mods
+                r = modpack.export_pack(
+                    gp, self._mods_root(gp), out, name=name, include_files=bool(include_files),
+                    include_disabled=bool(include_disabled),
+                )
             t.result = r
             t.status, t.step = ("ok", 5) if r.get("ok") else ("error", 0)
             t.error = r.get("error", "")
@@ -1198,16 +1519,23 @@ class Api:
         return self.modpack_inspect(path)
 
     def modpack_inspect(self, zip_path: str) -> dict:
-        gp = self._game()
-        return modpack.inspect_pack(gp, self._mods_root(gp), zip_path)
+        try:
+            gp = self._game()
+            return modpack.inspect_pack(gp, self._mods_root(gp), zip_path)
+        except Exception as e:
+            return {"ok": False, "error": f"读取整合包失败：{e}", "meta": {}, "rows": [],
+                    "errors": [str(e)], "stats": {}}
 
     def modpack_import(self, zip_path: str, only_missing: bool = True) -> dict:
-        gp = self._game()
-        if not gamepath.is_valid_game_dir(gp) and not self._mods_root(gp):
-            return {"ok": False, "error": "未设置有效的游戏路径"}
-        t = _new_task("modpack", f"导入 {Path(zip_path).stem}", game_path=gp,
-                      mods_root=self._mods_root(gp),
-                      payload={"zip_path": zip_path, "only_missing": bool(only_missing)})
+        try:
+            gp = self._game()
+            if not gamepath.is_valid_game_dir(gp) and not self._mods_root(gp):
+                return {"ok": False, "error": "未设置有效的游戏路径"}
+            t = _new_task("modpack", f"导入 {Path(zip_path).stem}", game_path=gp,
+                          mods_root=self._mods_root(gp),
+                          payload={"zip_path": zip_path, "only_missing": bool(only_missing)})
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
         _start_worker()
         return {"ok": True, "task": t.snapshot()}
 
@@ -1221,9 +1549,7 @@ class Api:
             return {"ok": False, "error": "还没有填 CurseForge API Key", "need_key": True}
         res = curseforge.validate(key)
         if res.get("ok") and api_key:
-            cfg = config.load()
-            cfg["cf_api_key"] = key
-            config.save(cfg)
+            self._cfg = _cfg_set("cf_api_key", str(key).strip())
         return res
 
     def cf_search(self, query: str = "", sort: str = "downloads", index: int = 0,
@@ -1266,9 +1592,15 @@ class Api:
         if not info.get("ok"):
             return info
         gp = self._game()
+        # M23：登记本次实际下载的 CF file id（没指定文件时 download_url 选的是最新文件）
+        fid = int(info.get("id") or file_id or 0)
+        try:
+            root = self._mods_root(gp)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
         t = _new_task("cf", name or info.get("name") or f"CF {mod_id}", mod_id=int(mod_id),
-                      file_id=int(file_id or 0), url=info.get("url") or "", game_path=gp,
-                      mods_root=self._mods_root(gp),
+                      file_id=fid, url=info.get("url") or "", game_path=gp,
+                      mods_root=root, payload={"version": str(info.get("version") or "")},
                       note="CurseForge" + ("" if info.get("direct") else "（作者禁止第三方直链，走 CDN）"))
         _start_worker()
         return {"ok": True, "task": t.snapshot(), "url": info.get("url")}
@@ -1279,7 +1611,8 @@ class Api:
         repo = cfg.get("update_repo") or selfupdate.DEFAULT_REPO
         return selfupdate.check(repo, current=about.APP_VERSION)
 
-    def update_download(self, url: str, name: str = "") -> dict:
+    def update_download(self, url: str, name: str = "", size: int = 0, sha256: str = "") -> dict:
+        """下载自更新安装包（M8）：把 Release 给出的大小与 SHA-256 传到底，下载后校验。"""
         if not url:
             return {"ok": False, "error": "没有下载地址"}
         try:
@@ -1289,8 +1622,16 @@ class Api:
                 return {"ok": False, "error": "更新包地址无效，请重新检查更新"}
         except Exception:
             return {"ok": False, "error": "更新包地址无效，请重新检查更新"}
+        try:
+            exp_size = max(0, int(size or 0))
+        except (TypeError, ValueError):
+            exp_size = 0
+        sha = str(sha256 or "").strip().lower()
+        if len(sha) != 64 or any(ch not in "0123456789abcdef" for ch in sha):
+            sha = ""
         t = _new_task("selfupdate", name or "StardewModManager-update", url=url,
-                      game_path=self._game())
+                      game_path=self._game(),
+                      payload={"expected_size": exp_size, "sha256": sha})
         _start_worker()
         return {"ok": True, "task": t.snapshot()}
 
@@ -1327,64 +1668,93 @@ class Api:
         return {"ok": True, "tasks": items, "counts": counts}
 
     def cancel_task(self, task_id: str) -> dict:
+        """取消任务（L10/M5）：判断、改状态、关响应全程持 TASKS_LOCK。
+
+        排队中/等授权的任务直接取消并清理；运行中的只标记取消并断流，
+        由 worker 收尾清理，绝不在锁外 purge worker 正在写的文件。
+        """
         with TASKS_LOCK:
             t = TASKS.get(task_id)
-        if not t:
-            return {"ok": False, "error": "任务不存在"}
-        if t.status in ("ok", "error", "cancelled"):
-            return {"ok": True, "task": t.snapshot(), "message": "这条已经结束了"}
-        t.cancelled = True
-        _abort_stream(t)                     # 正在下载就立刻断流，不用等下一个分片
-        if t.status in ("queued", "waiting"):
-            t.status = "cancelled"
-            t.finished = time.time()
-            _purge_task_files(t)
-            return {"ok": True, "task": t.snapshot(), "message": "已取消"}
-        return {"ok": True, "cancelling": True, "task": t.snapshot(), "message": "正在取消…"}
+            if not t:
+                return {"ok": False, "error": "任务不存在"}
+            if t.status in ("ok", "error", "cancelled"):
+                return {"ok": True, "task": t.snapshot(), "message": "这条已经结束了"}
+            t.cancelled = True
+            _abort_stream(t)                     # 正在下载就立刻断流，不用等下一个分片
+            if t.status in ("queued", "waiting"):
+                t.status = "cancelled"
+                t.finished = time.time()
+                _purge_task_files(t)
+                return {"ok": True, "task": t.snapshot(), "message": "已取消"}
+            return {"ok": True, "cancelling": True, "task": t.snapshot(), "message": "正在取消…"}
 
     def retry_task(self, task_id: str) -> dict:
+        """重试失败/已取消的任务（H8）：状态判断与复位都在锁内，不会并发双跑。"""
         with TASKS_LOCK:
             t = TASKS.get(task_id)
-        if not t:
-            return {"ok": False, "error": "任务不存在"}
-        if not t.url:
-            return {"ok": False, "error": "这个任务没有可重试的下载地址"}
-        t.done = 0
-        t.total = 0
-        t.error = ""
-        t.cancelled = False
-        t.speed = 0
-        t.started = 0
-        t.finished = 0
-        t.result = {}
-        t.created = time.time()
-        t.status = "queued"
+            if not t:
+                return {"ok": False, "error": "任务不存在"}
+            if t.status not in ("error", "cancelled"):
+                return {"ok": False, "error": "只有失败或已取消的任务可以重试"}
+            if not t.url:
+                return {"ok": False, "error": "这个任务没有可重试的下载地址"}
+            t.done = 0
+            t.total = 0
+            t.error = ""
+            t.cancelled = False
+            t.speed = 0
+            t.started = 0
+            t.finished = 0
+            t.result = {}
+            t.created = time.time()
+            t.step = 0
+            t.installed = []
+            t.part = ""
+            t.src = ""
+            t._resp = None
+            t.sub_total = 0
+            t.sub_done = 0
+            t.sub_label = ""
+            t.status = "queued"
         _start_worker()
-        return {"ok": True, "task": t.snapshot()}
+        with TASKS_LOCK:
+            snap = t.snapshot()
+        return {"ok": True, "task": snap}
 
     def task_delete(self, task_id: str, delete_files: bool = False) -> dict:
-        """删除一条下载记录；delete_files=True 时同时删掉它装进 Mods 的文件夹。"""
+        """删除一条下载记录；delete_files=True 时同时删掉它装进 Mods 的文件夹。
+
+        H2：用任务自己的 mods_root（缺省才回退游戏 Mods），同时检查启用目录与 Mods.disabled，
+        文件夹名逐个校验且确认是目录直接子项，只用 atomic.remove_tree。
+        """
         with TASKS_LOCK:
             t = TASKS.get(task_id)
         if not t:
             return {"ok": False, "error": "记录不存在"}
-        if t.status in ("queued", "running"):
+        if t.status in ("queued", "running", "waiting"):
             return {"ok": False, "error": "任务还在进行，先取消再删"}
 
         removed = []
         failed = []
-        gp = t.game_path or (config.load().get("game_path") or "")
-        if delete_files and t.installed and gamepath.is_valid_game_dir(gp):
-            import shutil
-            mods_root = Path(gp) / "Mods"
-            for folder in t.installed:
-                p = mods_root / folder
-                if p.is_dir():
-                    try:
-                        shutil.rmtree(p)
-                        removed.append(folder)
-                    except Exception as e:
-                        failed.append(f"{folder}: {e}")
+        if delete_files and t.installed:
+            with INSTALL_LOCK:
+                for folder in t.installed:
+                    if not mods_mod._valid_folder(folder):
+                        failed.append(f"{folder}: 非法文件夹名")
+                        continue
+                    hit = False
+                    for root in _task_mod_roots(t):
+                        p = mods_mod._child_of(root, folder)
+                        if p is None:
+                            continue
+                        if p.is_dir() or atomic.is_link(p):
+                            if atomic.remove_tree(p) and not p.exists():
+                                removed.append(folder)
+                                hit = True
+                            else:
+                                failed.append(f"{folder}: 删除失败（可能被占用）")
+                    if not hit and folder not in removed and not any(x.startswith(f"{folder}:") for x in failed):
+                        pass  # 文件本来就不在了：不报错也不计入已删
 
         with TASKS_LOCK:
             TASKS.pop(task_id, None)
@@ -1397,17 +1767,21 @@ class Api:
         return {"ok": True, "message": msg, "removed": removed, "failed": failed}
 
     def task_preview_delete(self, task_id: str) -> dict:
-        """确认框用：这条记录删掉会连带删什么。"""
+        """确认框用：这条记录删掉会连带删什么（与 task_delete 用同一套目录解析，H2）。"""
         with TASKS_LOCK:
             t = TASKS.get(task_id)
         if not t:
             return {"ok": False, "error": "记录不存在"}
-        gp = t.game_path or ""
         exists = []
-        if t.installed and gamepath.is_valid_game_dir(gp):
+        if t.installed:
             for folder in t.installed:
-                if (Path(gp) / "Mods" / folder).is_dir():
-                    exists.append(folder)
+                if not mods_mod._valid_folder(folder):
+                    continue
+                for root in _task_mod_roots(t):
+                    p = mods_mod._child_of(root, folder)
+                    if p is not None and (p.is_dir() or atomic.is_link(p)):
+                        exists.append(folder)
+                        break
         return {
             "ok": True,
             "label": t.label,
@@ -1425,9 +1799,7 @@ class Api:
 
     # ---------- SMAPI ----------
     def smapi_uninstall(self) -> dict:
-        """卸载 SMAPI：只删它自己的文件，不动 Mods 里的模组。"""
-        import shutil
-
+        """卸载 SMAPI：只删它自己的文件，不动 Mods 里的模组。持 INSTALL_LOCK（M30）。"""
         gp = config.load().get("game_path") or ""
         if not gamepath.is_valid_game_dir(gp):
             return {"ok": False, "error": "游戏路径无效"}
@@ -1444,22 +1816,22 @@ class Api:
             "steam_appid.txt",
         ]
         removed, failed = [], []
-        for name in targets:
-            p = root / name
-            if p.exists():
-                try:
-                    p.unlink()
-                    removed.append(name)
-                except Exception as e:
-                    failed.append(f"{name}: {e}")
+        with INSTALL_LOCK:
+            for name in targets:
+                p = root / name
+                if p.exists() or p.is_symlink():
+                    try:
+                        p.unlink()
+                        removed.append(name)
+                    except Exception as e:
+                        failed.append(f"{name}: {e}")
 
-        d = root / "smapi-internal"
-        if d.is_dir():
-            try:
-                shutil.rmtree(d)
-                removed.append("smapi-internal/")
-            except Exception as e:
-                failed.append(f"smapi-internal: {e}")
+            d = root / "smapi-internal"
+            if d.is_dir() or atomic.is_link(d):
+                if atomic.remove_tree(d) and not d.exists():
+                    removed.append("smapi-internal/")
+                else:
+                    failed.append("smapi-internal: 删除失败（可能被占用）")
 
         ver = smapi.local_version(gp)
         return {
@@ -1504,9 +1876,13 @@ class Api:
                 "guide_en": [{"title": t, "body": list(b)} for t, b in about.GUIDE_EN]}
 
     def ack_disclaimer(self) -> dict:
-        cfg = config.load()
-        cfg["disclaimer_ack"] = about.APP_VERSION
-        config.save(cfg)
+        def _apply(cfg: dict):
+            if cfg.get("disclaimer_ack") == about.APP_VERSION:
+                return False
+            cfg["disclaimer_ack"] = about.APP_VERSION
+            return True
+
+        self._cfg = config.update(_apply)
         return {"ok": True, "acked": about.APP_VERSION}
 
     def open_url(self, url: str) -> dict:
@@ -1541,28 +1917,44 @@ _MUTEX = None
 
 
 def _push_nxm(url: str) -> None:
-    config.ensure_dir()
+    """第二个实例把 nxm 链接追加进队列；失败写 debug.log（L9）。"""
     try:
+        config.ensure_dir()
         with open(NXM_QUEUE, "a", encoding="utf-8") as f:
             f.write(json.dumps({"url": url, "at": time.time()}) + "\n")
-    except Exception:
-        pass
+    except Exception as e:
+        _debug_log(f"写入 nxm 队列失败：{type(e).__name__}: {e}")
 
 
 def _pop_nxm() -> list[str]:
+    """取走 nxm 队列（L16）：先把队列文件 rename 成临时名再读，边写边读也不会漏行或重复。"""
     if not NXM_QUEUE.exists():
+        return []
+    tmp = NXM_QUEUE.with_name(NXM_QUEUE.name + "." + uuid.uuid4().hex + ".reading")
+    try:
+        os.replace(NXM_QUEUE, tmp)
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        _debug_log(f"读取 nxm 队列失败：{type(e).__name__}: {e}")
         return []
     out: list[str] = []
     try:
-        lines = NXM_QUEUE.read_text(encoding="utf-8").splitlines()
+        lines = tmp.read_text(encoding="utf-8", errors="replace").splitlines()
         for ln in lines:
             try:
-                out.append(json.loads(ln)["url"])
+                u = json.loads(ln).get("url")
+                if isinstance(u, str) and u:
+                    out.append(u)
             except Exception:
                 pass
-        NXM_QUEUE.unlink(missing_ok=True)
-    except Exception:
-        pass
+    except OSError as e:
+        _debug_log(f"读取 nxm 队列失败：{type(e).__name__}: {e}")
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as e:
+            _debug_log(f"清理 nxm 队列临时文件失败：{type(e).__name__}: {e}")
     return out
 
 
@@ -1765,8 +2157,8 @@ def main() -> None:
                         win.evaluate_js(
                             "window.__smmOnNxm && window.__smmOnNxm(%s)" % json.dumps(u)
                         )
-                except Exception:
-                    pass
+                except Exception as e:
+                    _debug_log(f"推送 nxm 链接到页面失败：{type(e).__name__}: {e}")
 
     threading.Thread(target=watch_nxm, daemon=True).start()
 

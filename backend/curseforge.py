@@ -11,11 +11,13 @@ from urllib.parse import quote
 
 import requests
 
+from . import about
+
 API = "https://api.curseforge.com/v1"
 GAME_ID = 1303          # Stardew Valley
 CLASS_ID = 6            # Mods
 CDN = "https://mediafilez.forgecdn.net/files"
-UA = "StardewModManager/2.0 (+local)"
+UA = f"StardewModManager/{about.APP_VERSION} (+local)"
 
 SORT_FIELDS = {
     "downloads": 6,

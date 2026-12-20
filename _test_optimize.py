@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -190,16 +191,21 @@ def main() -> int:
             check("迁移后读回明文", migrated.get("nexus_api_key") == "legacy-plain")
 
             # 解不开的密文：回退为空，保存不覆盖
+            # （形状合法的 DPAPI blob：dwVersion=1 + provider GUID + 填充；否则会被当成
+            #   恰好以 dpapi:v1: 开头的旧明文 Key 迁移加密——L22）
+            fake_cipher = "dpapi:v1:" + base64.b64encode(
+                bytes([1, 0, 0, 0]) + bytes.fromhex("d08c9ddf0115d1118c7a00c04fc297eb") + b"\x00" * 140
+            ).decode("ascii")
             config._cache = None
             write(config.CONFIG_FILE, json.dumps(
-                {"nexus_api_key": "dpapi:v1:REALCIPHER", "theme": "dark"}))
+                {"nexus_api_key": fake_cipher, "theme": "dark"}))
             broken = config.load()
             check("解不开回退为空不崩", broken.get("nexus_api_key") == "", broken)
             broken["theme"] = "light"
             config.save(broken)
             raw3 = json.loads(config.CONFIG_FILE.read_text(encoding="utf-8"))
             check("保存保留原密文不覆盖",
-                  raw3.get("nexus_api_key") == "dpapi:v1:REALCIPHER", raw3)
+                  raw3.get("nexus_api_key") == fake_cipher, raw3)
             check("其它字段正常保存", raw3.get("theme") == "light", raw3)
         finally:
             config._protect, config._unprotect = orig_protect, orig_unprotect
@@ -214,10 +220,21 @@ def main() -> int:
         mod = {"path": str(mod_dir), "folder": "HMod", "size_bytes": 100}
         files1, _ = analysis._mod_file_map(mod)
         check("首次扫描有文件", "assets/a.png" in files1, files1)
-        # 不动签名直接加文件：应命中缓存（拿不到新文件），证明走了缓存
+        # M27：嵌套目录里新增文件（mod dict 的 size_bytes 不变）也必须失效重扫
         write(mod_dir / "assets" / "b.png", "y")
         files2, _ = analysis._mod_file_map(mod)
-        check("签名不变命中缓存", "assets/b.png" not in files2, files2)
+        check("嵌套新增文件失效重扫", "assets/b.png" in files2, files2)
+        # 什么都没变：命中缓存（内容一致、返回副本不污染缓存）
+        files2b, _ = analysis._mod_file_map(mod)
+        check("无变化命中缓存返回一致", files2b == files2, files2b)
+        files2b.add("poison")
+        files2c, _ = analysis._mod_file_map(mod)
+        check("返回副本不污染缓存", "poison" not in files2c, files2c)
+        # 嵌套文件大小变化（同名）也要失效；只看目录 mtime 是发现不了的
+        write(mod_dir / "assets" / "a.png", "longer-content")
+        files2d, _ = analysis._mod_file_map(mod)
+        check("嵌套文件变更失效重扫", "assets/a.png" in files2d and len(files2d) == len(files2),
+              files2d)
         # size 变了（scan 重扫后 size_bytes 会变）→ 失效重扫
         mod2 = dict(mod, size_bytes=101)
         files3, _ = analysis._mod_file_map(mod2)
@@ -256,13 +273,32 @@ def main() -> int:
         out2 = dl.download("https://x/mod2.zip", dest2, session=s3)
         check("200 时从头下不拼旧数据", out2.read_bytes() == body)
 
-        # 416 且大小正好：视为已下完
+        # 416 且大小正好：响应带 Content-Range: bytes */10 才视为已下完（M4）
         dest3 = tmp / "dl" / "mod3.zip"
         dl.part_path(dest3).write_bytes(body)
-        dl._write_meta(dest3, {"url": "https://x/mod3.zip", "total": 10})
-        s4 = FakeSession([FakeResp(416, b"", {})])
+        dl._write_meta(dest3, {"v": dl._META_VERSION, "url": dl.url_identity("https://x/mod3.zip"),
+                               "total": 10, "etag": '"v1"', "last_modified": "", "have": 0})
+        s4 = FakeSession([FakeResp(416, b"", {"Content-Range": "bytes */10"})])
         out3 = dl.download("https://x/mod3.zip", dest3, session=s4)
         check("416 且完整直接换入", out3.read_bytes() == body)
+        # 416 但没有 Content-Range：不轻信旧 meta，丢弃残留后无 Range 重发一次
+        dest3b = tmp / "dl" / "mod3b.zip"
+        dl.part_path(dest3b).write_bytes(body)
+        dl._write_meta(dest3b, {"v": dl._META_VERSION, "url": dl.url_identity("https://x/mod3b.zip"),
+                                "total": 10, "etag": '"v1"', "last_modified": "", "have": 0})
+        s4b = FakeSession([FakeResp(416, b"", {}), FakeResp(200, body, {"Content-Length": "10"})])
+        out3b = dl.download("https://x/mod3b.zip", dest3b, session=s4b)
+        check("416 无 Content-Range 丢弃重下", out3b.read_bytes() == body and len(s4b.requests) == 2
+              and "Range" not in s4b.requests[1], s4b.requests)
+        # 416 的 */total 与本地大小对不上：丢弃重下
+        dest3c = tmp / "dl" / "mod3c.zip"
+        dl.part_path(dest3c).write_bytes(body[:6])
+        dl._write_meta(dest3c, {"v": dl._META_VERSION, "url": dl.url_identity("https://x/mod3c.zip"),
+                                "total": 10, "etag": '"v1"', "last_modified": "", "have": 0})
+        s4c = FakeSession([FakeResp(416, b"", {"Content-Range": "bytes */10"}),
+                           FakeResp(200, body, {"Content-Length": "10"})])
+        out3c = dl.download("https://x/mod3c.zip", dest3c, session=s4c)
+        check("416 大小对不上丢弃重下", out3c.read_bytes() == body and len(s4c.requests) == 2, s4c.requests)
 
         # 取消：抛错且 .part 保留（清不清由调用方决定）
         dest4 = tmp / "dl" / "mod4.zip"
