@@ -1,14 +1,21 @@
 """版本信息、开发者、免责声明与内置使用说明。"""
 from __future__ import annotations
 
-APP_VERSION = "2.0.9"
-BUILD_DATE = "2026-12-20"
+APP_VERSION = "2.0.10"
+BUILD_DATE = "2026-12-21"
 DEVELOPER = "MYW"
 APP_NAME_ZH = "星露谷物语 Mod 管理器"
 HOMEPAGE = "https://stardew-mod-installer.surge.sh"
 
 # 更新记录：[(版本, 日期, [条目...])] —— 前端「关于」页直接用
 CHANGELOG = [
+    ("2.0.10", "2026-12-21", [
+        "修复：我的 Mod 页加载或反复刷新时残留空白骨架卡片、真实卡片消失的问题（渲染前清理骨架，缓存卡片节点挂回网格）；刷新与 SMAPI 重新检测不再闪终端窗",
+        "修复：manifest 解析按 SMAPI 规则不区分键名大小写，官方 Console Commands 的 UniqueId 字段不再被误判为缺 UniqueID；旧版扫描缓存自动失效重扫",
+        "改进：缺 UniqueID 的告警标为「缺 UniqueID」，不再显示「ID 重复」",
+        "新增：删除 Mod 确认对话框，明确区分「移除并备份」与「彻底删除」两种模式，支持 Esc 与点遮罩取消",
+    ]),
+
     ("2.0.9", "2026-12-20", [
         "修复：整合包导入时 Nexus 待下载项没有下载地址（现在会走浏览器授权取回链接）；CurseForge 失败时回退 Nexus；按清单的启用状态装进 Mods 或禁用目录；按 UniqueID 原位替换旧版本；未在清单里声明的文件不再被装进游戏；清单校验更严格",
         "修复：删除实例任务时按任务自己的 Mods 目录清理（不再误删默认实例）；删除/切换/批量等写 Mods 的操作与安装共用同一把锁；任务运行中不能删除或切换它正在使用的实例；检查更新与更新 Mod 跟随当前实例",

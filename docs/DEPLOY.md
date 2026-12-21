@@ -30,7 +30,7 @@ $env:SURGE_TOKEN = "<token>"
 
 1. **`site/` 目录里的所有文件都会被公开**。别把说明文档、私密配置、未发布的素材放进去。
 2. 安装包放在 `site/download/`，文件名带版本号，旧的可以删（页面只引用最新那个）。
-3. 改完版本号要同步：`backend/about.py`（`APP_VERSION` 与 `CHANGELOG`）、`web/v2.js` 里的 `__SMM_V2__`、`web/index.html` 的资源查询串 `?v=...`（新版本号后两位，如 2.0.9 → 209）、`installer/installer.nsi`（`APP_VER` 与 `APP_VER4`）、`README.md`、`docs/GUIDE.md`、`site/index.html`（标题 / 下载按钮 / 更新日志 / 文件名 / 页脚）以及 `.github/ISSUE_TEMPLATE/` 里的版本示例。
+3. 改完版本号要同步：`backend/about.py`（`APP_VERSION` 与 `CHANGELOG`）、`web/v2.js` 里的 `__SMM_V2__`、`web/index.html` 的资源查询串 `?v=...`（新版本号去掉点，如 2.0.9 → 209、2.0.10 → 2010）、`installer/installer.nsi`（`APP_VER` 与 `APP_VER4`）、`README.md`、`docs/GUIDE.md`、`site/index.html`（标题 / 下载按钮 / 更新日志 / 文件名 / 页脚）以及 `.github/ISSUE_TEMPLATE/` 里的版本示例。
    发版前用 `grep -rnE "2\.0\.[0-9]" backend web site installer README.md docs .github | grep -v CHANGELOG` 扫一遍：旧版本号只应出现在更新日志（`about.py` 的 `CHANGELOG`、`site/index.html` 的「版本变更」）里。
 4. `installer.nsi` **必须保留 UTF-8 BOM**，否则 `makensis` 报 `Bad text encoding`。
 

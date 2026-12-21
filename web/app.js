@@ -442,7 +442,9 @@ function renderMods(scan) {
   if (alertEl) {
     const parts = [];
     for (const it of issues.slice(0, 4)) {
-      const tag = it.type === "missing_dependency" ? "缺前置" : "ID 重复";
+      const tag = it.type === "missing_dependency" ? "缺前置"
+        : it.type === "missing_unique_id" ? "缺 UniqueID"
+        : it.type === "duplicate_id" ? "ID 重复" : "需处理";
       parts.push('<div class="alert"><b>' + tag + '</b><span>' + esc(it.mod) + ' — ' + esc(it.detail) + '</span></div>');
     }
     for (const b of broken.slice(0, 3)) {
@@ -452,6 +454,8 @@ function renderMods(scan) {
     if (alertEl.innerHTML !== html) alertEl.innerHTML = html;
   }
 
+  // loadMods 的骨架屏不是卡片，渲染真卡前先清掉，否则 6 张空卡会一直留在网格里
+  grid.querySelectorAll(".skeleton").forEach(el => el.remove());
   grid.classList.toggle("list", S.viewMode === "list");
   const q = S.filter.trim().toLowerCase();
   const order = [];
@@ -469,6 +473,8 @@ function renderMods(scan) {
       rec = { el: el, sig: sig };
       CARD_CACHE.set(key, rec);
     }
+    // loadMods 用 innerHTML 换骨架屏会把缓存卡片摘出 DOM；sig 没变也要挂回去
+    if (rec.el.parentNode !== grid) grid.appendChild(rec.el);
     if (rec.el.hidden !== !show) rec.el.hidden = !show;
     if (show) shown++;
   };
@@ -566,14 +572,7 @@ function setupCardDelegation() {
       const upd = act.closest("[data-update]");
       if (upd) { updateMod(upd.getAttribute("data-update"), upd); return; }
       const del = act.closest("[data-del]");
-      if (del) {
-        const folder = del.getAttribute("data-del");
-        const toBackup = $("#set-confirm-delete").checked;
-        if (!confirm("确定要" + (toBackup ? "移除并备份" : "彻底删除") + "「" + folder + "」吗？")) return;
-        const r = await safeApi("delete_mod", folder, toBackup);
-        if (r && r.ok) { toast(toBackup ? "已移入备份" : "已删除", "ok"); await loadMods(); }
-        else toast((r && r.error) || "删除失败", "err");
-      }
+      if (del) { confirmDeleteMod(del.getAttribute("data-del")); return; }
       return;
     }
     const card = ev.target.closest(".mod-card[data-detail]");
@@ -1439,6 +1438,46 @@ function dlCard(t) {
       '<div class="dl-actions">' + acts.join("") + "</div>" +
     "</div>" + note +
   "</div>";
+}
+
+/* ---------- 删 Mod 确认对话框（替代原生 confirm，和其它 dlg 同风格） ---------- */
+function confirmDeleteMod(folder) {
+  const toBackup = $("#set-confirm-delete").checked;
+  const m = (S.mods || []).find(x => x.folder === folder) || {};
+  const name = m.name || folder;
+  const meta = [m.version ? "v" + m.version : "", m.size_bytes ? fmtBytes(m.size_bytes) : "",
+    m.enabled === false ? "已禁用" : "启用中", folder !== name ? folder : ""].filter(Boolean).join(" · ");
+  const mask = document.createElement("div");
+  mask.className = "dlg-mask";
+  mask.innerHTML =
+    '<div class="dlg" role="alertdialog" aria-modal="true">' +
+      '<div class="dlg-head"><span class="dlg-ico">' +
+        '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>' +
+      "</span><h3>" + (toBackup ? "移除这个 Mod？" : "彻底删除这个 Mod？") + "</h3></div>" +
+      '<div class="dlg-mod"><b>' + esc(name) + "</b>" + (meta ? "<span>" + esc(meta) + "</span>" : "") + "</div>" +
+      (toBackup
+        ? '<p class="dlg-sub">会移入备份文件夹，游戏不再加载它；想恢复时把文件夹移回 Mods 即可。</p>'
+        : '<p class="dlg-warn">已关闭「删除时移入备份」：文件会直接删掉，不可撤销。</p>') +
+      '<div class="dlg-acts">' +
+        '<button class="btn ghost sm" data-act="cancel">取消</button>' +
+        '<button class="btn danger sm" data-act="go">' + (toBackup ? "移除并备份" : "彻底删除") + "</button>" +
+      "</div>" +
+    "</div>";
+  document.body.appendChild(mask);
+  const close = () => { document.removeEventListener("keydown", onKey); mask.remove(); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
+  mask.querySelector('[data-act="cancel"]').addEventListener("click", close);
+  mask.querySelector('[data-act="cancel"]').focus();
+  mask.querySelector('[data-act="go"]').addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    ev.target.textContent = toBackup ? "移除中…" : "删除中…";
+    const r = await safeApi("delete_mod", folder, toBackup);
+    close();
+    if (r && r.ok) { toast(toBackup ? "已移入备份" : "已删除", "ok"); await loadMods(); }
+    else toast((r && r.error) || "删除失败", "err");
+  });
 }
 
 /* ---------- 删除确认对话框 ---------- */

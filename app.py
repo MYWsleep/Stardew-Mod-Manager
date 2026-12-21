@@ -61,6 +61,8 @@ def _sweep_parts() -> None:
 NXM_QUEUE = config.DATA_DIR / "nxm_queue.jsonl"
 CACHE_MODS = config.DATA_DIR / "cache_mods.json"
 CACHE_BROWSE = config.DATA_DIR / "cache_browse.json"
+# manifest 解析规则变化（大小写不敏感）后，旧版缓存里的 UID/告警是错的；带版本号让旧缓存自动失效。
+CACHE_MODS_SCHEMA = 2
 
 
 def _cache_read(path: Path) -> dict:
@@ -79,6 +81,10 @@ def _cache_write(path: Path, data: dict) -> bool:
     except Exception as e:
         _debug_log(f"写缓存失败 {path.name}：{type(e).__name__}: {e}")
         return False
+
+def _mods_cache_read(path: Path) -> dict:
+    raw = _cache_read(path)
+    return raw if raw.get("v") == CACHE_MODS_SCHEMA else {}
 
 
 # ---------- 复用的 Nexus 连接（避免每次浏览都重做 TLS 握手）----------
@@ -867,7 +873,7 @@ class Api:
                 "lang": cfg.get("lang", "zh-CN"),
                 "view_mode": cfg.get("view_mode", "grid"),
             },
-            "mods_cache": _cache_read(CACHE_MODS),
+            "mods_cache": _mods_cache_read(CACHE_MODS),
             "browse_cache": _cache_read(CACHE_BROWSE),
             "detect": detect,
             "game_valid": gamepath.is_valid_game_dir(gp),
@@ -1288,7 +1294,7 @@ class Api:
         try:
             root = self._mods_root(gp)
             data = mods_mod.scan(gp, root)
-            _cache_write(CACHE_MODS, {"ts": int(time.time()), "data": data})
+            _cache_write(CACHE_MODS, {"v": CACHE_MODS_SCHEMA, "ts": int(time.time()), "data": data})
             return {"ok": True, **data}
         except Exception as e:
             return {"ok": False, "error": str(e)}
@@ -1305,7 +1311,7 @@ class Api:
             return {"ok": False, "error": str(e)}
 
     def mods_cache(self) -> dict:
-        return {"ok": True, "cache": _cache_read(CACHE_MODS)}
+        return {"ok": True, "cache": _mods_cache_read(CACHE_MODS)}
 
     def browse_cache(self) -> dict:
         return {"ok": True, "cache": _cache_read(CACHE_BROWSE)}

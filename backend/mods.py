@@ -81,6 +81,60 @@ def _debug_log(msg: str) -> None:
 MANIFEST_MISSING = "没有 manifest.json，SMAPI 不会加载它"
 MANIFEST_BROKEN = "manifest.json 不是合法 JSON（SMAPI 会跳过它）"
 
+# SMAPI 用 Json.NET 读 manifest，属性名不区分大小写（官方 ConsoleCommands 写的是
+# "UniqueId" 而不是 "UniqueID"）。统一把常见字段名归一成规范写法，后面所有调用点
+# 都能直接 .get("UniqueID")，扫描、体检、更新、整合包导入的行为保持一致。
+_MANIFEST_KEY_ALIASES = {
+    "name": "Name",
+    "author": "Author",
+    "version": "Version",
+    "description": "Description",
+    "uniqueid": "UniqueID",
+    "entrydll": "EntryDll",
+    "minimumapiversion": "MinimumApiVersion",
+    "updatekeys": "UpdateKeys",
+    "dependencies": "Dependencies",
+    "contentpackfor": "ContentPackFor",
+    "conflictresolution": "ConflictResolution",
+    "manifestversion": "ManifestVersion",
+}
+_DEP_KEY_ALIASES = {
+    "uniqueid": "UniqueID",
+    "isrequired": "IsRequired",
+    "minimumversion": "MinimumVersion",
+}
+
+
+def _canon_keys(obj: Any, aliases: dict[str, str]) -> Any:
+    if not isinstance(obj, dict):
+        return obj
+    exact = set(aliases.values())
+    out: dict = {}
+    # 规范写法优先；同一个对象里同时出现多种大小写时不被后出现的覆盖。
+    for k, v in obj.items():
+        if k in exact:
+            out[k] = v
+    for k, v in obj.items():
+        canon = aliases.get(str(k).casefold())
+        if canon is not None and canon not in out:
+            out[canon] = v
+        elif k not in out:
+            out[k] = v
+    return out
+
+
+def _normalize_manifest_keys(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    out = _canon_keys(data, _MANIFEST_KEY_ALIASES)
+    deps = out.get("Dependencies")
+    if isinstance(deps, list):
+        out["Dependencies"] = [_canon_keys(d, _DEP_KEY_ALIASES) for d in deps]
+    cpf = out.get("ContentPackFor")
+    if isinstance(cpf, dict):
+        out["ContentPackFor"] = _canon_keys(cpf, _DEP_KEY_ALIASES)
+    return out
+
 
 def _strip_json_noise(raw: str) -> str:
     """去掉 manifest.json 里的注释与尾随逗号（SMAPI 用的 Json.NET 能容忍这两种写法）。"""
@@ -142,7 +196,7 @@ def _read_manifest_ex(folder: Path) -> tuple[dict | None, str]:
             return None, "manifest.json 读不出来：%s" % e
         data = _loads_json(raw)
         if isinstance(data, dict):
-            return data, ""
+            return _normalize_manifest_keys(data), ""
         return None, MANIFEST_BROKEN
     return None, MANIFEST_MISSING
 

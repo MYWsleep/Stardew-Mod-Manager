@@ -36,6 +36,8 @@ def local_version(game_path: str) -> dict:
                 f"(Get-Item -LiteralPath '{escaped}').VersionInfo.FileVersion",
             ],
             capture_output=True,
+            # 打包后是 --windowed 无控制台，子进程默认会闪一个终端窗出来；藏掉
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             text=True,
             encoding="utf-8",
             errors="replace",

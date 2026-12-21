@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -530,6 +531,41 @@ check("M28 坏 manifest 进入体检问题", "bad_manifest" in kinds, kinds[:12]
 check("M28 无 UniqueID 进入体检问题", "missing_unique_id" in kinds, kinds[:12])
 check("M29 大小写不同的重复 UniqueID 被识别", "duplicate_id" in kinds, kinds[:12])
 check("M29 体检保留展示用原 UID", any(m.get("unique_id") in ("Test.GoodA", "test.gooda") for m in sc2["mods"]), [m.get("unique_id") for m in sc2["mods"]])
+
+# --- 2026-12-21 任务 A：SMAPI/Json.NET 读 manifest 字段名不区分大小写
+gc = mk_game(_TMP / "manifestcase")
+cc_dir = gc / "Mods" / "ConsoleLike"
+write(cc_dir / "manifest.json", json.dumps({
+    "name": "Console Like", "author": "SMAPI", "version": "4.5.2",
+    "description": "line1\nline2", "uniqueId": "SMAPI.ConsoleCommands",
+    "entryDll": "ConsoleCommands.dll", "minimumApiVersion": "4.5.2",
+    "updateKeys": ["Nexus: 123"],
+    "dependencies": [{"uniqueId": "Pathoschild.SMAPI", "isRequired": False, "minimumVersion": "4.5.0"}],
+    "contentPackFor": {"uniqueId": "Pathoschild.ContentPatcher", "minimumVersion": "2.0.0"},
+}))
+write(gc / "Mods" / "LowerUid" / "manifest.json", json.dumps({"name": "Lower", "version": "1.0.0", "uniqueid": "Case.Lower"}))
+write(gc / "Mods" / "DupCamel" / "manifest.json", json.dumps({"name": "Dup", "version": "1.0.0", "uniqueId": "smapi.consolecommands"}))
+write(gc / "Mods" / "StillMissing" / "manifest.json", json.dumps({"Name": "StillMissing", "Version": "1.0.0"}))
+sc_ci = mods_mod.scan(str(gc), "")
+cc = next((m for m in sc_ci["mods"] if m["folder"] == "ConsoleLike"), {})
+check("UniqueId 大小写变体可解析", cc.get("unique_id") == "SMAPI.ConsoleCommands", cc)
+check("manifest 其他字段大小写变体均归一", cc.get("name") == "Console Like" and cc.get("author") == "SMAPI"
+      and cc.get("version") == "4.5.2" and cc.get("description") == "line1 line2"
+      and cc.get("entry_dll") == "ConsoleCommands.dll" and cc.get("min_api") == "4.5.2"
+      and cc.get("nexus_id") == 123 and cc.get("update_keys") == ["Nexus: 123"], cc)
+check("Dependencies 内字段大小写变体均归一", cc.get("dependencies") == [{"unique_id": "Pathoschild.SMAPI", "required": False, "minimum_version": "4.5.0"}], cc.get("dependencies"))
+cc_raw = mods_mod._read_manifest(cc_dir) or {}
+check("ContentPackFor 内字段大小写变体均归一", cc_raw.get("ContentPackFor") == {"UniqueID": "Pathoschild.ContentPatcher", "MinimumVersion": "2.0.0"}, cc_raw.get("ContentPackFor"))
+low = next((m for m in sc_ci["mods"] if m["folder"] == "LowerUid"), {})
+check("全小写 uniqueid 可解析", low.get("unique_id") == "Case.Lower", low)
+ci_kinds = [(i.get("type"), i.get("folder")) for i in sc_ci.get("issues", [])]
+check("UniqueId 写法不再误报缺 UniqueID", not any(t == "missing_unique_id" and "ConsoleLike" in (f or "") for t, f in ci_kinds), ci_kinds[:12])
+check("大小写变体 UniqueID 也参与重复检测", any(t == "duplicate_id" for t, _f in ci_kinds), ci_kinds[:12])
+check("真正缺少 UniqueID 的 manifest 仍然报缺", any(t == "missing_unique_id" and "StillMissing" in (f or "") for t, f in ci_kinds), ci_kinds[:12])
+app._cache_write(app.CACHE_MODS, {"ts": 1, "data": {"mods": [{"folder": "旧缓存"}]}})
+check("旧版 Mod 缓存（无 schema）不再用于首屏", app._mods_cache_read(app.CACHE_MODS) == {}, app._mods_cache_read(app.CACHE_MODS))
+app._cache_write(app.CACHE_MODS, {"v": app.CACHE_MODS_SCHEMA, "ts": 1, "data": {"mods": [{"folder": "新缓存"}]}})
+check("当前 schema 的 Mod 缓存可正常读取", (app._mods_cache_read(app.CACHE_MODS).get("data") or {}).get("mods") == [{"folder": "新缓存"}], app._mods_cache_read(app.CACHE_MODS))
 pv = analysis.parse_version("1.2.3.4.5")
 check("L22 版本号超过四段全部保留", pv[0] == (1, 2, 3, 4, 5), pv)
 check("L22 版本号尾随零规范化", analysis.parse_version("1.2.3.4.0")[0] == (1, 2, 3, 4), analysis.parse_version("1.2.3.4.0"))
@@ -1270,21 +1306,39 @@ site = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
 check("L2 下载文件名已是当前版本", ("StardewModManager-" + about.APP_VERSION + "-setup.exe") in site and "2.0.7-setup" not in site)
 check("L3 site 更新日志无重复 v2.0.5 条目", site.count("v2.0.5") == 1, site.count("v2.0.5"))
 check("L4 HOMEPAGE 指官网", about.HOMEPAGE == "https://stardew-mod-installer.surge.sh" and "nexusmods" not in about.HOMEPAGE.lower(), about.HOMEPAGE)
-check("L20 about.APP_VERSION == 2.0.9", about.APP_VERSION == "2.0.9", about.APP_VERSION)
+_cur_ver = about.APP_VERSION
+_cur_q = "?v=" + _cur_ver.replace(".", "")
+check("L20 about.APP_VERSION == 2.0.10", _cur_ver == "2.0.10", _cur_ver)
 v2js = (ROOT / "web" / "v2.js").read_text(encoding="utf-8")
-check("版本同步 web/v2.js", "2.0.9" in v2js and "__SMM_V2__" in v2js)
+check("版本同步 web/v2.js", ('__SMM_V2__ = "' + _cur_ver + '"') in v2js, _cur_ver)
 idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-check("版本同步 web/index.html 静态资源 ?v=209", "?v=209" in idx and "?v=208" not in idx)
+check("版本同步 web/index.html 静态资源 " + _cur_q, idx.count(_cur_q) == 5 and "?v=209" not in idx, idx.count(_cur_q))
 nsi_b = (ROOT / "installer" / "installer.nsi").read_bytes()
 check("installer.nsi 保持 UTF-8 BOM", nsi_b.startswith(b"\xef\xbb\xbf"))
 nsi = nsi_b.decode("utf-8-sig")
-check("版本同步 installer.nsi APP_VER 2.0.9", 'APP_VER "2.0.9"' in nsi and 'APP_VER4 "2.0.9.0"' in nsi)
+check("版本同步 installer.nsi APP_VER " + _cur_ver, ('APP_VER "' + _cur_ver + '"') in nsi and ('APP_VER4 "' + _cur_ver + '.0"') in nsi)
 bs = chr(92)
 check("L21 installer.nsi 去掉硬编码用户目录", ("C:" + bs + "Users" + bs + "User") not in nsi and ("dsh" + bs + "im" + bs + "smm") not in nsi and "__FILEDIR__" in nsi)
 ga = (ROOT / "installer" / "gen_assets.py").read_text(encoding="utf-8")
 check("L20/L21 gen_assets.py 版本取自 about 且无硬编码路径", ("1.8.0" not in ga) and ("C:" + bs + "Users" + bs + "User") not in ga and "_app_version" in ga)
 bp = (ROOT / "build.ps1").read_text(encoding="utf-8-sig")
 check("L21 build.ps1 不写死产物路径", ("C:" + bs + "Users" + bs + "User") not in bp and "DSRC_DIR" in bp)
+
+# ---------------------------------------------------------------- 任务 A 前端 DOM 回归
+section("任务 A 骨架屏/告警标签 DOM 回归")
+_node = os.environ.get("SMM_NODE") or shutil.which("node")
+if _node:
+    _ui = subprocess.run([_node, str(ROOT / "_test_ui_regressions.js"), str(ROOT / "web" / "app.js")],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    check("任务A DOM 回归（骨架清理/缓存卡片挂回/缺 UniqueID 标签）", _ui.returncode == 0,
+          ((_ui.stdout or "")[(_ui.stdout or "").find("FAIL") if "FAIL" in (_ui.stdout or "") else 0:] + (_ui.stderr or ""))[:800])
+else:
+    _appjs = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    _sk = _appjs.find('grid.querySelectorAll(".skeleton").forEach(el => el.remove());')
+    _cl = _appjs.find('grid.classList.toggle("list"', _sk)
+    _re = _appjs.find('if (rec.el.parentNode !== grid) grid.appendChild(rec.el);')
+    check("任务A 骨架清理/缓存卡片挂回/缺 UniqueID 标签静态回归",
+          _sk > 0 and _cl > _sk and _re > _sk and '? "缺 UniqueID"' in _appjs and 'if (rec.el.parentNode !== grid) grid.appendChild(rec.el);' in _appjs)
 
 # ---------------------------------------------------------------- DPAPI 真机
 section("DPAPI 真机加解密")

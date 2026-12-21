@@ -34,8 +34,8 @@ body:
     id: app_version
     attributes:
       label: 管理器版本
-      description: 在「设置 → 关于」里能看到，形如 2.0.9。
-      placeholder: 2.0.9
+      description: 在「设置 → 关于」里能看到，形如 2.0.10。
+      placeholder: 2.0.10
     validations:
       required: true
 
