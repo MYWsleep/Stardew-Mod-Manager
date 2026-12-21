@@ -786,7 +786,13 @@ namespace StardewModDownloader
             req.AutomaticDecompression = DecompressionMethods.None;
             req.CachePolicy = new HttpRequestCachePolicy(HttpRequestCacheLevel.NoCacheNoStore);
             try { req.ServicePoint.Expect100Continue = false; } catch { }
-            if (range != null) req.Headers[HttpRequestHeader.Range] = range;
+            if (range != null)
+            {
+                // HttpWebRequest 禁止直接写 Range 标头，必须走 AddRange；否则测速阶段就会抛异常。
+                Match rm = Regex.Match(range, @"^bytes=(\d+)-(\d+)$");
+                if (!rm.Success) throw new ArgumentException("不支持的 Range 格式：" + range);
+                req.AddRange(long.Parse(rm.Groups[1].Value), long.Parse(rm.Groups[2].Value));
+            }
             return req;
         }
 
