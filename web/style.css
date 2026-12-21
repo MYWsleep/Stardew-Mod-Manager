@@ -1383,3 +1383,52 @@ select.input.select option { background: #1d1915; color: var(--text); }
 /* brand mark uses the app icon */
 .brand-mark { background: none; border: none; box-shadow: none; padding: 0; overflow: hidden; border-radius: 11px; }
 .brand-mark img { display: block; width: 38px; height: 38px; border-radius: 11px; }
+
+/* ============================================================
+   流畅度 / 画面精度优化（2026-12-21，不改外观）
+   - 长列表卡片 content-visibility：屏外卡片不排版不绘制
+   - 滚动容器隔离重绘，动画只走合成层
+   - 文字渲染精度：抗锯齿 + 字距微调
+   ============================================================ */
+html, body {
+  text-rendering: optimizeLegibility;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+img { image-rendering: auto; }
+.view, .disc-body, .drawer-body, .gm-body {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.mod-card, .nexus-card, .dl-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
+}
+.disc, .dlg, .gm, .drawer {
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+.disc-mask, .dlg-mask, .gm-mask, .drawer-mask {
+  /* 2026-12-21 真机实测：WebView2 下全屏遮罩 backdrop-filter 首帧 80~98ms 掉帧；
+     遮罩层不做模糊（弹窗本体仍保留玻璃背景），打开动画恢复 60fps。 */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* 免责声明「我已知晓」居中：提示在上、按钮居中 */
+.disc-foot {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.disc-tip { flex: none; }
+.disc-ok { min-width: 180px; }

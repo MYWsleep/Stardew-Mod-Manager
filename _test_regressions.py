@@ -1308,7 +1308,7 @@ check("L3 site 更新日志无重复 v2.0.5 条目", site.count("v2.0.5") == 1, 
 check("L4 HOMEPAGE 指官网", about.HOMEPAGE == "https://stardew-mod-installer.surge.sh" and "nexusmods" not in about.HOMEPAGE.lower(), about.HOMEPAGE)
 _cur_ver = about.APP_VERSION
 _cur_q = "?v=" + _cur_ver.replace(".", "")
-check("L20 about.APP_VERSION == 2.0.10", _cur_ver == "2.0.10", _cur_ver)
+check("L20 about.APP_VERSION == 2.0.11", _cur_ver == "2.0.11", _cur_ver)
 v2js = (ROOT / "web" / "v2.js").read_text(encoding="utf-8")
 check("版本同步 web/v2.js", ('__SMM_V2__ = "' + _cur_ver + '"') in v2js, _cur_ver)
 idx = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
@@ -1339,6 +1339,275 @@ else:
     _re = _appjs.find('if (rec.el.parentNode !== grid) grid.appendChild(rec.el);')
     check("任务A 骨架清理/缓存卡片挂回/缺 UniqueID 标签静态回归",
           _sk > 0 and _cl > _sk and _re > _sk and '? "缺 UniqueID"' in _appjs and 'if (rec.el.parentNode !== grid) grid.appendChild(rec.el);' in _appjs)
+
+# ---------------------------------------------------------------- v2.0.11 免责声明回归
+section("v2.0.11 免责声明 ack 版本迁移")
+_api_d = app.Api()
+config.update(lambda c: c.__setitem__("disclaimer_ack", "2.0.10"))
+_old = _api_d.about_info()
+check("v2.0.11 免责：旧版 ack=2.0.10 视为已确认当前条款（不再弹）",
+      str(_old.get("disclaimer_version")) == str(about.DISCLAIMER_VERSION)
+      and _old.get("acked") == about.DISCLAIMER_VERSION
+      and (not _old.get("acked") or _old.get("acked") == (_old.get("disclaimer_version") or _old.get("version"))) is False
+      or (_old.get("acked") and _old.get("acked") == _old.get("disclaimer_version")),
+      (_old.get("acked"), _old.get("disclaimer_version"), _old.get("version")))
+config.update(lambda c: c.__setitem__("disclaimer_ack", ""))
+_empty = _api_d.about_info()
+check("v2.0.11 免责：空 ack 仍会弹", not (_empty.get("acked") and _empty.get("acked") == _empty.get("disclaimer_version")), _empty.get("acked"))
+config.update(lambda c: c.__setitem__("disclaimer_ack", about.DISCLAIMER_VERSION))
+_ackr = _api_d.ack_disclaimer()
+_disk_ack = json.loads(config.CONFIG_FILE.read_text(encoding="utf-8")).get("disclaimer_ack")
+check("v2.0.11 免责：确认写入条款版本而不是应用版本号", _ackr.get("acked") == about.DISCLAIMER_VERSION and _disk_ack == about.DISCLAIMER_VERSION and _disk_ack != about.APP_VERSION, (_ackr, _disk_ack))
+_orig_dv = about.DISCLAIMER_VERSION
+try:
+    about.DISCLAIMER_VERSION = "2"
+    _bump = _api_d.about_info()
+finally:
+    about.DISCLAIMER_VERSION = _orig_dv
+check("v2.0.11 免责：条款版本递增后旧 ack 不再匹配（会重新弹）",
+      _bump.get("disclaimer_version") == "2" and _bump.get("acked") == _orig_dv
+      and _bump.get("acked") != _bump.get("disclaimer_version"), _bump.get("acked"))
+
+# ---------------------------------------------------------------- v2.0.11 整合包审计 11 条回归
+section("v2.0.11 整合包审计 11 条")
+
+# #1 完整包 manifest UniqueID 与清单不一致
+_g1 = mk_game(_TMP / "p11_1")
+_z1 = mk_zip(_TMP / "zips11" / "uid_mismatch.zip", {
+    "modpack.json": json.dumps({"format": "smm-modpack/1", "name": "BadUID", "mods": [
+        {"name": "FooExpected", "folder": "Foo", "unique_id": "pack.expected", "version": "1.0.0"}]}),
+    "mods/Foo/manifest.json": manifest_bytes("FooActual", "pack.actual", "1.0.0"),
+    "mods/Foo/c.txt": "x",
+})
+_r1 = modpack.import_pack(str(_g1), "", str(_z1), only_missing=True, include_disabled=True)
+_e1 = " | ".join(_r1.get("errors", []))
+check("审计#1 完整包清单与包内 UniqueID 不一致被拦截并跳过",
+      not _r1.get("ok") and "UniqueID 不一致" in _e1 and "pack.expected" in _e1 and "pack.actual" in _e1
+      and not (_g1 / "Mods" / "Foo").exists() and not (_g1 / "Mods.disabled" / "Foo").exists(),
+      (_r1.get("status"), _r1.get("errors"), _r1.get("installed")))
+
+# #2 纯清单导入禁用的 Mod：排队任务带 enabled=False，下载安装落 Mods.disabled
+_g2 = mk_game(_TMP / "p11_2")
+_z2_dl = mk_zip(_TMP / "zips11" / "disabled_dl.zip", {
+    "DisabledDL/manifest.json": manifest_bytes("DisabledDL", "test.disabled.dl", "1.0.0"),
+    "DisabledDL/c.txt": "disabled download",
+})
+_z2_man = mk_zip(_TMP / "zips11" / "only_manifest_disabled.zip", {"modpack.json": json.dumps({
+    "format": "smm-modpack/1", "name": "DisabledOnlyList", "mods": [
+        {"name": "DisabledDL", "folder": "DisabledDL", "unique_id": "test.disabled.dl", "version": "1.0.0",
+         "enabled": False, "source": "curseforge", "cf_id": 777001, "cf_file_id": 777002}]})})
+_orig_cf_dl = app.curseforge.download_url
+_orig_start = app._start_worker
+_orig_download = app._download
+_orig_auth = app._authorize_nexus
+_tasks_before = set(app.TASKS.keys())
+try:
+    app.curseforge.download_url = lambda *a, **k: {"ok": True, "url": "https://example.invalid/disabled.zip", "id": 777002, "version": "1.0.0"}
+    app._start_worker = lambda: None
+    _cfg_cf = config.load()
+    _cfg_cf["cf_api_key"] = "test-key"
+    config.save(_cfg_cf)
+    _tp2 = app.Task("modpack", "disabled-import", game_path=str(_g2), payload={"zip_path": str(_z2_man), "only_missing": True, "include_disabled": True})
+    app._run_modpack(_tp2)
+    _new_cf = [t for k, t in app.TASKS.items() if k not in _tasks_before and t.kind == "cf"]
+    check("审计#2 纯清单禁用条目排队 payload 带 enabled=False/follow_state=True",
+          len(_new_cf) == 1 and _new_cf[0].payload.get("enabled") is False and _new_cf[0].payload.get("follow_state") is True,
+          [(t.kind, t.payload) for t in _new_cf])
+    _dl_task = app.Task("cf", "DisabledDL", mod_id=777001, file_id=777002, url="https://example.invalid/disabled.zip", game_path=str(_g2), payload={"enabled": False, "follow_state": True})
+    app._download = lambda url, dest, task: str(_z2_dl)
+    app._run_mod_install(_dl_task)
+    check("审计#2 禁用条目下载安装落 Mods.disabled 而不是 Mods",
+          _dl_task.status == "ok" and (_g2 / "Mods.disabled" / "DisabledDL" / "manifest.json").exists()
+          and not (_g2 / "Mods" / "DisabledDL").exists(), (_dl_task.status, _dl_task.error, mods_mod.scan(str(_g2), "")["mods"]))
+    # Nexus 排队链路同样携带状态
+    app._authorize_nexus = lambda *a, **k: None
+    _tp2n = app.Task("modpack", "disabled-nexus", game_path=str(_g2))
+    _before_n = set(app.TASKS.keys())
+    app._queue_nexus_pending(_tp2n, "", "note", "DisabledNX", 778001, enabled=False, follow_state=True)
+    _new_nx = [t for k, t in app.TASKS.items() if k not in _before_n and t.kind == "nxm_wait"]
+    check("审计#2 Nexus 等待任务 payload 带 enabled=False/follow_state=True",
+          len(_new_nx) == 1 and _new_nx[0].payload.get("enabled") is False and _new_nx[0].payload.get("follow_state") is True,
+          [(t.kind, t.payload) for t in _new_nx])
+finally:
+    app.curseforge.download_url = _orig_cf_dl
+    app._start_worker = _orig_start
+    app._download = _orig_download
+    app._authorize_nexus = _orig_auth
+    for _k in list(app.TASKS.keys()):
+        if _k not in _tasks_before:
+            app.TASKS.pop(_k, None)
+
+# #3 版本旧：only_missing 也要更新（完整包与纯清单）
+_g3 = mk_game(_TMP / "p11_3")
+mk_mod(_g3 / "Mods", "OldMod", "test.old", "1.0.0")
+_z3_full = mk_zip(_TMP / "zips11" / "old_full.zip", {
+    "modpack.json": json.dumps({"format": "smm-modpack/1", "name": "OldFull", "mods": [
+        {"name": "OldMod", "folder": "OldMod", "unique_id": "test.old", "version": "2.0.0"}]}),
+    "mods/OldMod/manifest.json": manifest_bytes("OldMod", "test.old", "2.0.0"),
+    "mods/OldMod/c.txt": "new version content",
+})
+_r3 = modpack.import_pack(str(_g3), "", str(_z3_full), only_missing=True, include_disabled=True)
+_r3_mods = [m for m in mods_mod.scan(str(_g3), "")["mods"] if (m.get("unique_id") or "").lower() == "test.old"]
+check("审计#3 完整包 only_missing 仍会更新旧版本并记录 updated/previous_version",
+      _r3.get("ok") and _r3.get("installed") and _r3["installed"][0].get("updated") is True
+      and _r3["installed"][0].get("previous_version") == "1.0.0" and _r3_mods and _r3_mods[0].get("version") == "2.0.0"
+      and (_g3 / "Mods" / "OldMod" / "c.txt").read_text(encoding="utf-8") == "new version content"
+      and any("旧于包内版本" in w for w in _r3.get("warnings", [])),
+      (_r3.get("installed"), _r3.get("warnings"), [(m.get("folder"), m.get("version")) for m in _r3_mods]))
+_g3b = mk_game(_TMP / "p11_3b")
+mk_mod(_g3b / "Mods", "OldMan", "test.oldman", "1.0.0")
+_z3_man = mk_zip(_TMP / "zips11" / "old_manifest.zip", {"modpack.json": json.dumps({
+    "format": "smm-modpack/1", "name": "OldManifest", "mods": [
+        {"name": "OldMan", "folder": "OldMan", "unique_id": "test.oldman", "version": "2.0.0", "nexus_id": 991003}]})})
+_r3b = modpack.import_pack(str(_g3b), "", str(_z3_man), only_missing=True, include_disabled=True)
+check("审计#3 纯清单 only_missing 旧版本进入下载队列而非跳过并提示未更新",
+      _r3b.get("ok") and len(_r3b.get("pending", [])) == 1 and _r3b["pending"][0].get("updated") is True
+      and not any(s.get("reason") == "already" for s in _r3b.get("skipped", []))
+      and any("已加入下载更新队列" in w for w in _r3b.get("warnings", [])),
+      (_r3b.get("pending"), _r3b.get("skipped"), _r3b.get("warnings")))
+
+# #4 清单导出无来源 ID 要警告
+_g4 = mk_game(_TMP / "p11_4")
+mk_mod(_g4 / "Mods", "NoSourceMod", "test.nosource", "1.0.0")
+_r4 = modpack.export_pack(str(_g4), "", str(_TMP / "out11" / "nosource.zip"), include_files=False)
+check("审计#4 清单导出无来源 ID 的 Mod 明确警告并建议完整版",
+      _r4.get("ok") and "NoSourceMod" in _r4.get("no_source", [])
+      and any("没有 Nexus/CurseForge 来源 ID" in w and "完整版" in w for w in _r4.get("warnings", [])),
+      (_r4.get("no_source"), _r4.get("warnings")))
+
+# #5 导出不能静默丢 broken Mod
+_g5 = mk_game(_TMP / "p11_5")
+mk_mod(_g5 / "Mods", "GoodMod", "test.good5", "1.0.0")
+write(_g5 / "Mods" / "BrokenMod" / "manifest.json", "{ this is not json")
+write(_g5 / "Mods" / "BrokenMod" / "c.txt", "broken")
+_r5 = modpack.export_pack(str(_g5), "", str(_TMP / "out11" / "broken.zip"), include_files=True)
+_z5_names = zipfile.ZipFile(_TMP / "out11" / "broken.zip").namelist() if _r5.get("ok") else []
+check("审计#5 导出结果列出丢失的 broken Mod 且不打包它",
+      _r5.get("ok") and "BrokenMod" in _r5.get("broken", [])
+      and any("manifest 缺失或损坏" in w and "BrokenMod" in w for w in _r5.get("warnings", []))
+      and not any("BrokenMod" in n for n in _z5_names),
+      (_r5.get("broken"), _r5.get("warnings"), _z5_names[:8]))
+
+# #6 完整包导出按 zipsafe 同口径预检
+_g6 = mk_game(_TMP / "p11_6")
+mk_mod(_g6 / "Mods", "FilesMod", "test.files6", "1.0.0")
+_orig_limits = (zipsafe.DEFAULT_MAX_FILES, zipsafe.DEFAULT_MAX_TOTAL, zipsafe.DEFAULT_MAX_SINGLE)
+try:
+    zipsafe.DEFAULT_MAX_FILES = 2
+    zipsafe.DEFAULT_MAX_TOTAL = 5
+    zipsafe.DEFAULT_MAX_SINGLE = 5
+    _out6 = _TMP / "out11" / "overlimit.zip"
+    _r6 = modpack.export_pack(str(_g6), "", str(_out6), include_files=True)
+finally:
+    zipsafe.DEFAULT_MAX_FILES, zipsafe.DEFAULT_MAX_TOTAL, zipsafe.DEFAULT_MAX_SINGLE = _orig_limits
+_e6 = str(_r6.get("error", ""))
+check("审计#6 完整包超导入上限（文件数/总大小/单文件）导出前被拒绝并说明",
+      not _r6.get("ok") and "文件数" in _e6 and "解压后总大小" in _e6 and "单个文件" in _e6
+      and "超过导入上限" in _e6 and not _out6.exists() and _r6.get("warnings"),
+      (_e6, _r6.get("limits"), _out6.exists()))
+
+# #7 缺依赖：inspect 预览与 import 结果都报
+_z7 = mk_zip(_TMP / "zips11" / "missing_dep.zip", {"modpack.json": json.dumps({
+    "format": "smm-modpack/1", "name": "MissingDep", "mods": [
+        {"name": "Needy", "folder": "Needy", "unique_id": "test.needy", "version": "1.0.0", "nexus_id": 992007,
+         "dependencies": [{"unique_id": "missing.dep", "required": True}]}]})})
+_g7 = mk_game(_TMP / "p11_7")
+_ins7 = modpack.inspect_pack(str(_g7), "", str(_z7))
+_r7 = modpack.import_pack(str(_g7), "", str(_z7), only_missing=True, include_disabled=True)
+check("审计#7 inspect 返回 missing_dependencies 与 report 缺前置 issue",
+      _ins7.get("ok") and len(_ins7.get("missing_dependencies", [])) == 1
+      and _ins7["missing_dependencies"][0].get("missing") == "missing.dep"
+      and any(i.get("kind") == "missing_dependency" and i.get("missing") == "missing.dep" for i in (_ins7.get("report") or {}).get("issues", []))
+      and any("缺少前置" in w and "missing.dep" in w for w in _ins7.get("warnings", [])),
+      (_ins7.get("missing_dependencies"), _ins7.get("warnings")))
+check("审计#7 import 结果带 missing_dependencies 与缺前置 warnings",
+      _r7.get("ok") and len(_r7.get("pending", [])) == 1 and len(_r7.get("missing_dependencies", [])) == 1
+      and _r7["missing_dependencies"][0].get("missing") == "missing.dep"
+      and any("缺少前置" in w and "missing.dep" in w for w in _r7.get("warnings", [])),
+      (_r7.get("missing_dependencies"), _r7.get("warnings")))
+
+# #8 清单重复条目去重只生成一个下载任务
+_z8 = mk_zip(_TMP / "zips11" / "dup_entries.zip", {"modpack.json": json.dumps({
+    "format": "smm-modpack/1", "name": "DupEntries", "mods": [
+        {"name": "Dup", "folder": "Dup", "unique_id": "test.dup", "version": "1.0.0", "nexus_id": 993008},
+        {"name": "Dup", "folder": "Dup", "unique_id": "test.dup", "version": "1.0.0", "nexus_id": 993008},
+        {"name": "DupAgain", "folder": "OtherFolder", "unique_id": "TEST.DUP", "version": "1.0.0"}]})})
+_g8 = mk_game(_TMP / "p11_8")
+_ins8 = modpack.inspect_pack(str(_g8), "", str(_z8))
+_r8 = modpack.import_pack(str(_g8), "", str(_z8), only_missing=True, include_disabled=True)
+check("审计#8 inspect/import 都去重并提示，pending 只有一个",
+      _ins8.get("ok") and _ins8.get("stats", {}).get("total") == 1 and len(_ins8.get("duplicates", [])) == 2
+      and len(_ins8.get("mods", [])) == 1
+      and _r8.get("ok") and len(_r8.get("pending", [])) == 1 and len(_r8.get("duplicates", [])) == 2
+      and any("重复清单条目已合并" in w for w in _r8.get("warnings", [])),
+      (_ins8.get("stats"), _ins8.get("duplicates"), len(_r8.get("pending", [])), _r8.get("warnings")))
+
+# #9 预览数据：errors / disabled_local / source / enabled / local_enabled / 缺依赖；v2.js 展示并完成回显
+_g9 = mk_game(_TMP / "p11_9")
+mk_mod(_g9 / "Mods.disabled", "LocalOff", "test.localoff", "1.0.0")
+_z9 = mk_zip(_TMP / "zips11" / "preview_fields.zip", {"modpack.json": json.dumps({
+    "format": "smm-modpack/1", "name": "PreviewFields", "mods": [
+        {"name": "LocalOff", "folder": "LocalOff", "unique_id": "test.localoff", "version": "1.0.0", "enabled": True, "nexus_id": 994009},
+        {"name": "BadEntry", "unique_id": "x.bad", "nexus_id": -1}]})})
+_ins9 = modpack.inspect_pack(str(_g9), "", str(_z9))
+_row9 = next((r for r in _ins9.get("mods", []) if r.get("unique_id") == "test.localoff"), {})
+check("审计#9 预览数据含 errors/disabled_local/来源/启停/本地禁用与不一致标记",
+      _ins9.get("ok") and len(_ins9.get("errors", [])) == 1 and _ins9.get("stats", {}).get("disabled_local") == 1
+      and _row9.get("source") == "nexus" and _row9.get("nexus_id") == 994009 and _row9.get("enabled") is True
+      and _row9.get("local_enabled") is False and _row9.get("enabled_mismatch") is True,
+      (_ins9.get("errors"), _ins9.get("stats"), _row9))
+_v2_txt = (ROOT / "web" / "v2.js").read_text(encoding="utf-8")
+_v2_syntax_ok = False
+if _node:
+    _syn = subprocess.run([_node, "--check", str(ROOT / "web" / "v2.js")], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+    _v2_syntax_ok = _syn.returncode == 0
+else:
+    _v2_syntax_ok = True
+check("审计#9/#7 v2.js 预览展示错误/缺前置/来源/双边启停/本地禁用并轮询导入结果",
+      _v2_syntax_ok and "packIssueHtml" in _v2_txt and "disabled_local" in _v2_txt
+      and "packSourceLabel" in _v2_txt and "local_enabled" in _v2_txt and "enabled_mismatch" in _v2_txt
+      and "missing_dependencies" in _v2_txt and "pollPackTask" in _v2_txt and "packRunHtml" in _v2_txt
+      and "missing_dependency" in _v2_txt,
+      ("node syntax", _v2_syntax_ok))
+
+# #10 本地禁用、清单启用：完整包迁移目录；纯清单调整状态，都要有提示
+_g10 = mk_game(_TMP / "p11_10")
+mk_mod(_g10 / "Mods.disabled", "FlipMod", "test.flip", "1.0.0")
+_z10 = mk_zip(_TMP / "zips11" / "flip_full.zip", {
+    "modpack.json": json.dumps({"format": "smm-modpack/1", "name": "FlipFull", "mods": [
+        {"name": "FlipMod", "folder": "FlipMod", "unique_id": "test.flip", "version": "1.0.0", "enabled": True}]}),
+    "mods/FlipMod/manifest.json": manifest_bytes("FlipMod", "test.flip", "1.0.0"),
+    "mods/FlipMod/c.txt": "flipped content",
+})
+_r10 = modpack.import_pack(str(_g10), "", str(_z10), only_missing=True, include_disabled=True)
+_ins10 = _r10.get("installed") or [{}]
+check("审计#10 完整包本地禁用/清单启用：迁移到 Mods、记录启停变化并提示",
+      _r10.get("ok") and (_g10 / "Mods" / "FlipMod" / "manifest.json").exists()
+      and not (_g10 / "Mods.disabled" / "FlipMod").exists()
+      and _ins10[0].get("enabled") is True and _ins10[0].get("enabled_changed") is True and _ins10[0].get("previous_enabled") is False
+      and any("启用状态已按清单调整" in w and "启用" in w for w in _r10.get("warnings", [])),
+      (_r10.get("installed"), _r10.get("warnings"), _r10.get("skipped")))
+_g10b = mk_game(_TMP / "p11_10b")
+mk_mod(_g10b / "Mods.disabled", "FlipMan", "test.flipman", "1.0.0")
+_z10b = mk_zip(_TMP / "zips11" / "flip_manifest.zip", {"modpack.json": json.dumps({
+    "format": "smm-modpack/1", "name": "FlipManifest", "mods": [
+        {"name": "FlipMan", "folder": "FlipMan", "unique_id": "test.flipman", "version": "1.0.0", "enabled": True, "nexus_id": 995010}]})})
+_r10b = modpack.import_pack(str(_g10b), "", str(_z10b), only_missing=True, include_disabled=True)
+_ins10b = _r10b.get("installed") or [{}]
+check("审计#10 纯清单本地禁用/清单启用：直接调整启停状态、不再重复下载并提示",
+      _r10b.get("ok") and not _r10b.get("pending") and (_g10b / "Mods" / "FlipMan" / "manifest.json").exists()
+      and not (_g10b / "Mods.disabled" / "FlipMan").exists()
+      and _ins10b[0].get("state_updated") is True and _ins10b[0].get("enabled") is True
+      and any("启用状态已按清单调整" in w for w in _r10b.get("warnings", [])),
+      (_r10b.get("installed"), _r10b.get("pending"), _r10b.get("warnings")))
+
+# #11 set_enabled 兼容分支返回正确的 enabled
+_g11 = mk_game(_TMP / "p11_11")
+mk_mod(_g11 / "Mods", "CompatMod", "test.compat", "1.0.0")
+_s11 = mods_mod.set_enabled(str(_g11), "CompatMod", True, "")
+check("审计#11 set_enabled 已在目标侧时 changed=False 且 enabled 返回 True（不再反转）",
+      _s11.get("ok") is True and _s11.get("changed") is False and _s11.get("enabled") is True
+      and (_g11 / "Mods" / "CompatMod").exists(), _s11)
 
 # ---------------------------------------------------------------- DPAPI 真机
 section("DPAPI 真机加解密")

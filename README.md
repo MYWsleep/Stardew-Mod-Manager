@@ -6,9 +6,9 @@
 
 **在 Nexus Mods 和 CurseForge 两个站找模组，选中就装进游戏目录。**
 
- 版本 2.0.10 · Windows 10/11 x64 · 130 MB · 纯本地运行 · 零遥测
+ 版本 2.0.11 · Windows 10/11 x64 · 130 MB · 纯本地运行 · 零遥测
 
-[![最新版本](https://img.shields.io/badge/版本-2.0.10-e8b45c)](../../releases/latest)
+[![最新版本](https://img.shields.io/badge/版本-2.0.11-e8b45c)](../../releases/latest)
 [![平台](https://img.shields.io/badge/平台-Windows%20x64-4a90d9)](../../releases/latest)
 [![许可证](https://img.shields.io/badge/许可证-MIT-3da639)](LICENSE)
 
@@ -109,7 +109,7 @@ Nexus Mods 和 CurseForge 在同一个浏览页里切换，搜索框、排序、
 
 ## 安装
 
-1. 从 [Releases](../../releases/latest) 下载 `StardewModManager-2.0.10-setup.exe`
+1. 从 [Releases](../../releases/latest) 下载 `StardewModManager-2.0.11-setup.exe`
 2. 双击安装（装完约 130 MB，装到 `D:\Programs\StardewModManager` 或你选的位置）
 3. 首次启动会让你读一遍免责声明，读完勾选继续
 4. 设置页填游戏目录（一般能自动检测到 Steam 库）
@@ -166,10 +166,10 @@ python _test_smoke.py    # 33 项：扫描 / 解析 / 体检 / 整合包 / 实�
 python _test_api.py      # 27 项：接口存在性与参数校验
 python _test_mod_update.py  # 30 项：按 UniqueID 原位更新、旧版备份、原子替换与中途强杀
 python _test_optimize.py      # 46 项：下载续传/416/配置与体检缓存等边界
-python _test_regressions.py   # 191 项：2.0.9/2.0.10 的回归测试（含 DPAPI 真机；检测到 Node 时自动跑 UI 骨架/标签 DOM 回归）
+python _test_regressions.py   # 212 项：2.0.9 / 2.0.10 / 2.0.11 的回归测试（含 DPAPI 真机、免责声明条款版本、整合包审计 11 条；检测到 Node 时自动跑 UI 骨架/标签 DOM 回归）
 ```
 
-五个脚本共 327 项检查，都会把 `APPDATA` 指向临时目录，不碰真实配置。_test_regressions.py 里有一条 DPAPI 真机用例，只在 Windows 上生效。
+五个脚本共 348 项检查（另有 Node UI DOM 回归 9 项），都会把 `APPDATA` 指向临时目录，不碰真实配置。_test_regressions.py 里有一条 DPAPI 真机用例，只在 Windows 上生效。
 
 ---
 

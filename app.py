@@ -394,8 +394,13 @@ def _run_mod_install(task: Task) -> None:
     else:
         source_meta = None
     with INSTALL_LOCK:
+        # 整合包下载的 Mod 按清单启停：enabled=False 落 Mods.disabled；
+        # follow_state=True 时已有同 UniqueID 的模组也迁到清单要求的一侧。
+        install_enabled = bool(task.payload.get("enabled", True))
+        follow_state = bool(task.payload.get("follow_state", False))
         res = mods_mod.install_zip(task.game_path, str(dest), backup=True, mods_root=root,
-                                   source_meta=source_meta)
+                                   source_meta=source_meta, enabled=install_enabled,
+                                   follow_root=follow_state)
     weblogin.dlog("安装结果: %s" % str(res)[:300])
     task.result = res
     try:
@@ -416,13 +421,14 @@ def _run_mod_install(task: Task) -> None:
 
 
 def _queue_nexus_pending(task: Task, root: str, note: str, name: str, nexus_id: int,
-                        file_id: int = 0) -> bool:
+                        file_id: int = 0, enabled: bool = True, follow_state: bool = False) -> bool:
     """把一个 Nexus 待下载项排进队列：建 nxm_wait 任务，后台线程走浏览器授权取回真实下载地址（H1）。"""
     if nexus_id <= 0:
         return False
     t2 = _new_task(
         "nxm_wait", name or f"mod {nexus_id}", mod_id=nexus_id, file_id=int(file_id or 0),
         game_path=task.game_path, mods_root=root, note=note,
+        payload={"enabled": bool(enabled), "follow_state": bool(follow_state)},
     )
     with TASKS_LOCK:
         t2.status = "waiting"
@@ -468,6 +474,10 @@ def _run_modpack(task: Task) -> None:
         if task.cancelled:
             break
         name = str(p.get("name") or p.get("folder") or "?")
+        # 审计 #2/#10：纯清单导入后排队的下载任务必须携带清单里的启用状态，
+        # 安装时按清单落到 Mods 或 Mods.disabled，不能一律装进 Mods。
+        pend_enabled = bool(p.get("enabled", True))
+        pend_follow = True
         src = str(p.get("source") or "").strip().lower()
         cf_id = int(p.get("cf_id") or 0)
         nx_id = int(p.get("nexus_id") or 0)
@@ -491,19 +501,23 @@ def _run_modpack(task: Task) -> None:
                 _new_task(
                     "cf", name, mod_id=cf_id, file_id=fid, url=str(info.get("url") or ""),
                     game_path=task.game_path, mods_root=root, note=note,
-                    payload={"version": str(info.get("version") or p.get("version") or "")},
+                    payload={"version": str(info.get("version") or p.get("version") or ""),
+                             "enabled": pend_enabled, "follow_state": pend_follow},
                 )
                 queued += 1
                 continue
             # CF 失败：有 Nexus ID 就回退 Nexus（M22）
             if nx_id > 0:
-                if _queue_nexus_pending(task, root, note + "（CurseForge 失败，回退 Nexus 授权下载）", name, nx_id):
+                if _queue_nexus_pending(task, root, note + "（CurseForge 失败，回退 Nexus 授权下载）", name, nx_id,
+                                         enabled=pend_enabled, follow_state=pend_follow):
                     queued += 1
                 continue
             errors.append(f"{name}：{cf_err or '拿不到下载地址'}")
             continue
         if nx_id > 0:
-            if _queue_nexus_pending(task, root, note + "（浏览器授权下载）", name, nx_id, int(p.get("file_id") or 0)):
+            if _queue_nexus_pending(task, root, note + "（浏览器授权下载）", name, nx_id,
+                                     int(p.get("file_id") or 0), enabled=pend_enabled,
+                                     follow_state=pend_follow):
                 queued += 1
             continue
         if cf_id > 0:
@@ -519,7 +533,8 @@ def _run_modpack(task: Task) -> None:
                 _new_task(
                     "cf", name, mod_id=cf_id, file_id=int(info.get("id") or p.get("cf_file_id") or 0),
                     url=str(info.get("url") or ""), game_path=task.game_path, mods_root=root, note=note,
-                    payload={"version": str(info.get("version") or p.get("version") or "")},
+                    payload={"version": str(info.get("version") or p.get("version") or ""),
+                             "enabled": pend_enabled, "follow_state": pend_follow},
                 )
                 queued += 1
             else:
@@ -1872,7 +1887,13 @@ class Api:
             "disclaimer_en": [{"title": t, "body": b} for t, b in about.DISCLAIMER_EN],
             "guide_zh": [{"title": t, "body": list(b)} for t, b in about.GUIDE_ZH],
             "guide_en": [{"title": t, "body": list(b)} for t, b in about.GUIDE_EN],
-            "acked": cfg.get("disclaimer_ack") or "",
+            "disclaimer_version": about.DISCLAIMER_VERSION,
+            # 旧版把确认记成应用版本号（如 "2.0.10"），一律视为已确认当前条款
+            "acked": (about.DISCLAIMER_VERSION
+                      if (cfg.get("disclaimer_ack") or "") not in ("",)
+                      and (cfg.get("disclaimer_ack") == about.DISCLAIMER_VERSION
+                           or "." in str(cfg.get("disclaimer_ack")))
+                      else cfg.get("disclaimer_ack") or ""),
         }
 
     def open_guide(self) -> dict:
@@ -1883,13 +1904,13 @@ class Api:
 
     def ack_disclaimer(self) -> dict:
         def _apply(cfg: dict):
-            if cfg.get("disclaimer_ack") == about.APP_VERSION:
+            if cfg.get("disclaimer_ack") == about.DISCLAIMER_VERSION:
                 return False
-            cfg["disclaimer_ack"] = about.APP_VERSION
+            cfg["disclaimer_ack"] = about.DISCLAIMER_VERSION
             return True
 
         self._cfg = config.update(_apply)
-        return {"ok": True, "acked": about.APP_VERSION}
+        return {"ok": True, "acked": about.DISCLAIMER_VERSION}
 
     def open_url(self, url: str) -> dict:
         import webbrowser

@@ -634,7 +634,7 @@ def _backup_existing(folder: Path, backup_root: Path, stamp: str) -> Path:
 
 
 def _install_tree(r: dict, src_dir: Path, uid: str = "", *, preferred_root: Path | None = None,
-                  backup: bool = True, folder_hint: str = "") -> tuple[Path, list[str]]:
+                  backup: bool = True, folder_hint: str = "", follow_root: bool = False) -> tuple[Path, list[str]]:
     """把 src_dir 原子装成一个 Mod：同 UniqueID 原位替换，多余副本在新版换入成功后再处理（L8）。
 
     返回 (目标目录, 警告列表)。失败会抛异常，旧版保持原样。
@@ -642,8 +642,16 @@ def _install_tree(r: dict, src_dir: Path, uid: str = "", *, preferred_root: Path
     existing = _find_installs_by_uid(r, uid) if uid else []
     warnings: list[str] = []
     if existing:
-        dest = existing[0]
-        extras = existing[1:]
+        if follow_root and preferred_root is not None:
+            # 整合包导入：启用/禁用状态跟清单走；若旧副本在另一个目录，
+            # 先装到目标目录，再在同一次操作里把旧目录的副本移走。
+            preferred_root.mkdir(parents=True, exist_ok=True)
+            dest = preferred_root / existing[0].name
+            dest_key = os.path.normcase(os.path.abspath(str(dest)))
+            extras = [p for p in existing if os.path.normcase(os.path.abspath(str(p))) != dest_key]
+        else:
+            dest = existing[0]
+            extras = existing[1:]
     else:
         target_root = preferred_root or r["mods"]
         target_root.mkdir(parents=True, exist_ok=True)
@@ -674,7 +682,8 @@ def _install_tree(r: dict, src_dir: Path, uid: str = "", *, preferred_root: Path
 
 
 def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root: str = "",
-                source_meta: dict | None = None) -> dict:
+                source_meta: dict | None = None, enabled: bool = True,
+                follow_root: bool = False) -> dict:
     """解压并安装一个 mod zip。返回安装结果。"""
     if not mods_root and not gamepath.is_valid_game_dir(game_path):
         return {"ok": False, "error": "游戏路径无效"}
@@ -683,7 +692,11 @@ def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root
         return {"ok": False, "error": f"文件不存在：{zip_path}"}
 
     r = ensure_dirs(game_path, mods_root)
-    dest_root = r["mods"]
+    # enabled=False：按整合包清单把新装/更新的模组装进 Mods.disabled。
+    # follow_root=True：已有同 UniqueID 的模组也按目标目录迁移启用状态（整合包导入）；
+    # 普通下载/更新保持用户本地的启用/禁用状态不变。
+    dest_root = r["mods"] if enabled else r["disabled"]
+    meta_root = r["mods"]
     installed: list[dict] = []
     errors: list[str] = []
     warnings: list[str] = []
@@ -749,7 +762,7 @@ def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root
                 # 已有同 UniqueID：原位置（Mods 或 Mods.disabled）替换，保留启用/禁用状态
                 dest, warns = _install_tree(
                     r, root, str(uid), preferred_root=dest_root, backup=backup,
-                    folder_hint=root.name)
+                    folder_hint=root.name, follow_root=follow_root)
                 warnings.extend(warns)
                 if source_meta and uid:
                     ok_rec = record_source(
@@ -758,14 +771,14 @@ def install_zip(game_path: str, zip_path: str, *, backup: bool = True, mods_root
                         nexus_id=int(source_meta.get("nexus_id") or 0),
                         cf_id=int(source_meta.get("cf_id") or 0),
                         cf_file_id=int(source_meta.get("cf_file_id") or 0),
-                        mods_root=str(dest_root),
+                        mods_root=str(meta_root),
                         version=str((manifest or {}).get("Version") or ""),
                     )
                     if not ok_rec:
                         warnings.append(f"{display}：来源登记写入失败（导出整合包时可能缺来源 ID）")
                 elif uid:
                     # 手工 zip / 来源不明：清掉旧的来源登记，避免导出带错 ID（M24）
-                    forget_source(str(uid), str(dest_root))
+                    forget_source(str(uid), str(meta_root))
                 installed.append(
                     {
                         "folder": dest.name,
@@ -831,7 +844,7 @@ def set_enabled(game_path: str, folder: str, enabled: bool, mods_root: str = "")
         # 兼容：可能在另一边
         alt = _child_of(disabled, folder) if not enabled else _child_of(active, folder)
         if alt is not None and alt.exists():
-            return {"ok": True, "changed": False, "folder": folder, "enabled": not enabled}
+            return {"ok": True, "changed": False, "folder": folder, "enabled": enabled}
         return {"ok": False, "error": f"找不到 mod 文件夹：{folder}"}
 
     dst_root.mkdir(parents=True, exist_ok=True)

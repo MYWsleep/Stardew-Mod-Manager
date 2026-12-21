@@ -1,0 +1,15 @@
+{
+  "version": "2.0.11",
+  "size": 36010001,
+  "sha256": "b3e6f4949a561ad5da88dedb60d5ca9311dfed95e89ff51d49390927abc484f8",
+  "urls": [
+    "https://github.com/MYWsleep/Stardew-Mod-Manager/releases/download/v2.0.11/StardewModManager-2.0.11-setup.exe",
+    "https://stardew-mod-installer.surge.sh/download/StardewModManager-2.0.11-setup.exe"
+  ],
+  "released": "2026-12-21",
+  "downloader": {
+    "name": "StardewModManager-Downloader-2.0.11.exe",
+    "size": 86528,
+    "sha256": "f15a1de3869159285db4ff1bc193c8daf5c212a607be610b4001d2d71f180731"
+  }
+}

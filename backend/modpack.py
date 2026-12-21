@@ -92,8 +92,27 @@ def export_pack(
         for m in (scan.get("mods") or [])
         if include_disabled or m.get("enabled")
     ]
+    # 审计 #5：manifest 缺失/损坏的 Mod 不在 scan['mods'] 里，导出时不能静默丢掉，
+    # 要明确列出跳过了哪些（是否包含禁用项跟 picked 的口径保持一致）。
+    broken = [
+        b for b in (scan.get("broken") or [])
+        if include_disabled or b.get("enabled")
+    ]
+    broken_names = [
+        str(b.get("folder") or b.get("name") or "?") for b in broken
+    ]
+    warnings: list[str] = []
+    if broken_names:
+        warnings.append(
+            "%d 个 Mod 的 manifest 缺失或损坏，未包含在整合包里：%s"
+            % (len(broken_names), "、".join(broken_names))
+        )
     if not picked:
-        return {"ok": False, "error": "这个实例里没有可导出的 Mod"}
+        err = "这个实例里没有可导出的 Mod"
+        if broken_names:
+            err += "（%d 个 Mod 的 manifest 缺失或损坏：%s）" % (
+                len(broken_names), "、".join(broken_names))
+        return {"ok": False, "error": err, "warnings": warnings, "broken": broken_names}
 
     r = mods_mod.roots(game_path, mods_root)
     out = Path(out_path)
@@ -153,6 +172,74 @@ def export_pack(
     payload["mods"] = [_mod_entry(m) for m in picked]
     payload["total_mods"] = len(picked)
 
+    # 审计 #4：纯清单靠来源 ID 重新下载；没有来源 ID 的 Mod 别人导入时下不了，
+    # 导出时就提醒并建议改用完整包，不再静默放行。
+    no_source: list[str] = []
+    if not include_files:
+        for e in payload["mods"]:
+            if not (int(e.get("nexus_id") or 0) > 0 or int(e.get("cf_id") or 0) > 0):
+                no_source.append(str(e.get("name") or e.get("folder") or e.get("unique_id") or "?"))
+        if no_source:
+            warnings.append(
+                "%d 个 Mod 没有 Nexus/CurseForge 来源 ID，别人导入纯清单时无法自动下载：%s。"
+                "建议勾选「连文件一起打包」导出完整版"
+                % (len(no_source), "、".join(no_source))
+            )
+
+    manifest_json = json.dumps(payload, ensure_ascii=False, indent=2)
+    manifest_bytes = len(manifest_json.encode("utf-8"))
+    limits: dict = {}
+    if include_files:
+        # 审计 #6：完整包导出前按 zipsafe 导入上限同口径预检，别导出一个自己都导不回来的包。
+        manifest_size = len(manifest_json.encode("utf-8"))
+        pre_files = 1
+        pre_total = manifest_size
+        largest = 0
+        largest_name = ""
+        for m in picked:
+            src = Path(str(m.get("path") or ""))
+            if not src.is_dir():
+                continue
+            for f in src.rglob("*"):
+                if not f.is_file() or f.is_symlink():
+                    continue
+                try:
+                    fsize = f.stat().st_size
+                except OSError:
+                    fsize = 0
+                pre_files += 1
+                pre_total += fsize
+                if fsize > largest:
+                    largest = fsize
+                    largest_name = f.relative_to(src).as_posix()
+        limits = {
+            "max_files": zipsafe.DEFAULT_MAX_FILES,
+            "max_total": zipsafe.DEFAULT_MAX_TOTAL,
+            "max_single": zipsafe.DEFAULT_MAX_SINGLE,
+            "files": pre_files,
+            "total_bytes": pre_total,
+            "largest_file": largest,
+            "largest_file_name": largest_name,
+        }
+        over: list[str] = []
+        if pre_files > zipsafe.DEFAULT_MAX_FILES:
+            over.append("文件数 %d 超过上限 %d" % (pre_files, zipsafe.DEFAULT_MAX_FILES))
+        if pre_total > zipsafe.DEFAULT_MAX_TOTAL:
+            over.append("解压后总大小 %d 字节超过上限 %d 字节" % (pre_total, zipsafe.DEFAULT_MAX_TOTAL))
+        if largest > zipsafe.DEFAULT_MAX_SINGLE:
+            over.append("单个文件 %s（%d 字节）超过上限 %d 字节" % (
+                largest_name or "?", largest, zipsafe.DEFAULT_MAX_SINGLE))
+        if over:
+            msg = "完整包超过导入上限，已中止导出（否则导出的包无法再导入）：" + "；".join(over)
+            warnings.append(msg)
+            return {
+                "ok": False,
+                "error": msg,
+                "warnings": warnings,
+                "limits": limits,
+                "broken": broken_names,
+            }
+
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -165,7 +252,7 @@ def export_pack(
             with zipfile.ZipFile(fh, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
                 zf.writestr(
                     MANIFEST_NAME,
-                    json.dumps(payload, ensure_ascii=False, indent=2),
+                    manifest_json,
                 )
                 if include_files:
                     for m in picked:
@@ -198,6 +285,10 @@ def export_pack(
         "mods": len(picked),
         "files": written,
         "full": bool(include_files),
+        "warnings": warnings,
+        "broken": broken_names,
+        "no_source": no_source,
+        "limits": limits,
     }
 
 
@@ -342,6 +433,9 @@ def _norm_entry(raw, idx: int) -> tuple[dict | None, str]:
     source = str(raw.get("source") or "").strip().lower()
     if source not in ("nexus", "curseforge"):
         source = ""
+    if not source:
+        # 清单可只写数字 ID；预览里也要能看出下载来源
+        source = "curseforge" if cf_id > 0 else ("nexus" if nexus_id > 0 else "")
     return {
         "unique_id": str(raw.get("unique_id") or "").strip(),
         "name": str(raw.get("name") or "").strip(),
@@ -358,6 +452,76 @@ def _norm_entry(raw, idx: int) -> tuple[dict | None, str]:
     }, ""
 
 
+def _dedupe_entries(entries: list[dict]) -> tuple[list[dict], list[dict]]:
+    """审计 #8：清单里重复的条目只保留第一条，避免生成重复下载任务。"""
+    kept: list[dict] = []
+    duplicates: list[dict] = []
+    seen: dict[tuple, dict] = {}
+    for entry in entries:
+        uid = str(entry.get("unique_id") or "").strip().casefold()
+        folder = str(entry.get("folder") or "").strip().casefold()
+        nexus_id = int(entry.get("nexus_id") or 0)
+        cf_id = int(entry.get("cf_id") or 0)
+        cf_file_id = int(entry.get("cf_file_id") or 0)
+        tokens: list[tuple] = []
+        if uid:
+            tokens.append(("uid", uid))
+        if folder:
+            tokens.append(("folder", folder))
+        if nexus_id > 0:
+            tokens.append(("nexus", nexus_id))
+        if cf_id > 0:
+            tokens.append(("cf", cf_id, cf_file_id))
+        first = None
+        for tok in tokens:
+            if tok in seen:
+                first = seen[tok]
+                break
+        if first is not None:
+            duplicates.append(
+                {
+                    "name": entry.get("name") or entry.get("folder") or entry.get("unique_id") or "?",
+                    "duplicate_of": first.get("name") or first.get("folder") or first.get("unique_id") or "?",
+                }
+            )
+            continue
+        kept.append(entry)
+        for tok in tokens:
+            seen[tok] = entry
+    return kept, duplicates
+
+
+def _analyze_entries(entries: list[dict]) -> tuple[dict, list[dict]]:
+    report = analysis.analyze(
+        [
+            {
+                "unique_id": e["unique_id"],
+                "name": e["name"] or e["folder"],
+                "folder": e["folder"],
+                "version": e["version"],
+                "enabled": True,
+                "dependencies": e["dependencies"],
+            }
+            for e in entries
+            if e["unique_id"]
+        ]
+    )
+    missing: list[dict] = []
+    for issue in report.get("issues") or []:
+        if issue.get("kind") != "missing_dependency":
+            continue
+        mods = issue.get("mods") or []
+        folders = issue.get("folders") or []
+        missing.append(
+            {
+                "mod": mods[0] if mods else "",
+                "folder": folders[0] if folders else "",
+                "missing": issue.get("missing") or "",
+                "detail": issue.get("detail") or "",
+            }
+        )
+    return report, missing
+
 def inspect_pack(game_path: str, mods_root: str, zip_path: str) -> dict:
     """读整合包，和本地对比出：已装 / 版本不同 / 缺哪些。"""
     pack = read_pack(zip_path)
@@ -373,16 +537,24 @@ def inspect_pack(game_path: str, mods_root: str, zip_path: str) -> dict:
         if m.get("folder"):
             by_folder[m["folder"].strip().casefold()] = m
 
-    rows = []
-    entries: list[dict] = []
+    raw_entries: list[dict] = []
     errors: list[str] = []
-    stats = {"total": 0, "installed": 0, "outdated": 0, "missing": 0, "disabled_local": 0}
     for i, raw in enumerate(pack["mods"], 1):
         entry, err = _norm_entry(raw, i)
         if entry is None:
             errors.append(err)
             continue
-        entries.append(entry)
+        raw_entries.append(entry)
+    entries, duplicates = _dedupe_entries(raw_entries)
+    warnings: list[str] = []
+    if duplicates:
+        warnings.append(
+            "%d 条重复清单条目已合并为一条：%s"
+            % (len(duplicates), "、".join(str(d.get("name") or "?") for d in duplicates))
+        )
+    rows = []
+    stats = {"total": 0, "installed": 0, "outdated": 0, "missing": 0, "disabled_local": 0}
+    for entry in entries:
         uid = entry["unique_id"].casefold()
         folder = entry["folder"].casefold()
         # 有 UniqueID 就只按 UniqueID 精确匹配；没有才退回文件夹名（L22）
@@ -398,6 +570,7 @@ def inspect_pack(game_path: str, mods_root: str, zip_path: str) -> dict:
             state = "missing"
         stats["total"] += 1
         stats[state] += 1
+        enabled_mismatch = bool(hit) and bool(hit.get("enabled")) != bool(entry["enabled"])
         rows.append(
             {
                 **{
@@ -408,9 +581,14 @@ def inspect_pack(game_path: str, mods_root: str, zip_path: str) -> dict:
                 "state": state,
                 "local_version": (hit or {}).get("version") or "",
                 "local_enabled": bool((hit or {}).get("enabled")),
+                "local_found": bool(hit),
+                "enabled_mismatch": enabled_mismatch,
             }
         )
 
+    report, missing_dependencies = _analyze_entries(entries)
+    for md in missing_dependencies:
+        warnings.append("缺少前置：" + (md.get("detail") or md.get("missing") or ""))
     return {
         "ok": True,
         "path": pack["path"],
@@ -419,21 +597,10 @@ def inspect_pack(game_path: str, mods_root: str, zip_path: str) -> dict:
         "stats": stats,
         "mods": rows,
         "errors": errors,
-        "report": analysis.analyze(
-            [
-                # 用清单里的依赖关系预演一遍：装完会不会撞车
-                {
-                    "unique_id": e["unique_id"],
-                    "name": e["name"] or e["folder"],
-                    "folder": e["folder"],
-                    "version": e["version"],
-                    "enabled": True,
-                    "dependencies": e["dependencies"],
-                }
-                for e in entries
-                if e["unique_id"]
-            ]
-        ),
+        "duplicates": duplicates,
+        "warnings": warnings,
+        "missing_dependencies": missing_dependencies,
+        "report": report,
     }
 
 
@@ -499,6 +666,14 @@ def import_pack(
     have_uid = {str(m.get("unique_id") or "").strip().casefold() for m in local.get("mods") or [] if m.get("unique_id")}
     have_folder = {str(m.get("folder") or "").strip().casefold() for m in local.get("mods") or [] if m.get("folder")}
     have_folder |= {str(b.get("folder") or "").strip().casefold() for b in local.get("broken") or [] if b.get("folder")}
+    local_by_uid = {
+        str(m.get("unique_id") or "").strip().casefold(): m
+        for m in local.get("mods") or [] if m.get("unique_id")
+    }
+    local_by_folder = {
+        str(m.get("folder") or "").strip().casefold(): m
+        for m in local.get("mods") or [] if m.get("folder")
+    }
 
     installed: list[dict] = []
     skipped: list[dict] = []
@@ -508,13 +683,22 @@ def import_pack(
     unlisted: list[str] = []
     cancelled = False
 
-    entries: list[dict] = []
+    raw_entries: list[dict] = []
     for i, raw in enumerate(pack["mods"], 1):
         entry, err = _norm_entry(raw, i)
         if entry is None:
             errors.append(err)
         else:
-            entries.append(entry)
+            raw_entries.append(entry)
+    entries, duplicates = _dedupe_entries(raw_entries)
+    if duplicates:
+        warnings.append(
+            "%d 条重复清单条目已合并为一条：%s"
+            % (len(duplicates), "、".join(str(d.get("name") or "?") for d in duplicates))
+        )
+    report, missing_dependencies = _analyze_entries(entries)
+    for md in missing_dependencies:
+        warnings.append("缺少前置：" + (md.get("detail") or md.get("missing") or ""))
 
     if pack.get("has_files"):
         prefix = str(pack.get("root_prefix") or "")
@@ -580,34 +764,72 @@ def import_pack(
                 child, _region_enabled = hit
                 consumed.add(os.path.normcase(os.path.abspath(str(child))))
                 manifest = mods_mod._read_manifest(child) or {}
-                uid = str(manifest.get("UniqueID") or entry["unique_id"] or "").strip()
+                manifest_uid = str(manifest.get("UniqueID") or "").strip()
+                entry_uid = str(entry.get("unique_id") or "").strip()
+                # 审计 #1：清单写的 UniqueID 必须和包内 manifest.json 一致（不区分大小写），
+                # 不一致就报错跳过，不能把别的 Mod 当清单里那个装上。
+                if entry_uid and entry_uid.casefold() != manifest_uid.casefold():
+                    errors.append(
+                        "UniqueID 不一致：%s 的清单 ID 是 %s，包内 manifest.json 是 %s，已跳过未安装"
+                        % (entry.get("name") or folder or child.name, entry_uid, manifest_uid or "（空）")
+                    )
+                    continue
+                uid = manifest_uid or entry_uid
                 uid_key = uid.casefold()
                 name = manifest.get("Name") or entry["name"] or child.name
                 fkey = child.name.casefold()
                 already = (uid_key in have_uid) or bool(folder and folder.casefold() in have_folder) or (fkey in have_folder)
-                if only_missing and already:
-                    skipped.append({"folder": child.name, "name": name, "reason": "already"})
-                    continue
                 enabled = bool(entry.get("enabled", True))
                 if not enabled and not include_disabled:
                     skipped.append({"folder": child.name, "name": name, "reason": "disabled"})
                     continue
+                local_m = local_by_uid.get(uid_key) if uid_key else None
+                if local_m is None and not uid_key:
+                    local_m = local_by_folder.get(fkey) or (local_by_folder.get(folder.casefold()) if folder else None)
+                target_version = str(manifest.get("Version") or entry["version"] or "").strip()
+                local_ver = str((local_m or {}).get("version") or "").strip()
+                # 审计 #3：only_missing 不能把「本地版本旧」当「已经装了」跳过，要按包内版本更新。
+                outdated = bool(
+                    local_m and target_version and local_ver
+                    and analysis.compare_versions(local_ver, target_version) < 0
+                )
+                # 审计 #10：启停状态跟清单走；本地禁用/启用与清单不一致时也要处理，不能静默跳过。
+                state_changed = bool(
+                    local_m and bool(local_m.get("enabled")) != enabled
+                )
+                if only_missing and already and not outdated and not state_changed:
+                    skipped.append({"folder": child.name, "name": name, "reason": "already"})
+                    continue
+                if outdated:
+                    warnings.append(
+                        "%s 本地版本 %s 旧于包内版本 %s，已按包内版本更新"
+                        % (name, local_ver or "未知", target_version)
+                    )
+                if state_changed:
+                    warnings.append(
+                        "%s 的启用状态已按清单调整：%s" % (name, "启用" if enabled else "禁用")
+                    )
                 target_root = r["mods"] if enabled else r["disabled"]
                 _call_progress(progress, idx, total, name)
                 try:
                     dest, warns = mods_mod._install_tree(
                         r, child, uid, preferred_root=target_root, backup=True,
-                        folder_hint=folder or child.name)
+                        folder_hint=folder or child.name, follow_root=True)
                     warnings.extend(warns)
-                    installed.append(
-                        {
-                            "folder": dest.name,
-                            "name": name,
-                            "unique_id": uid,
-                            "version": manifest.get("Version") or entry["version"] or "",
-                            "enabled": enabled,
-                        }
-                    )
+                    rec = {
+                        "folder": dest.name,
+                        "name": name,
+                        "unique_id": uid,
+                        "version": target_version,
+                        "enabled": enabled,
+                    }
+                    if outdated:
+                        rec["updated"] = True
+                        rec["previous_version"] = local_ver
+                    if state_changed:
+                        rec["enabled_changed"] = True
+                        rec["previous_enabled"] = bool(local_m.get("enabled"))
+                    installed.append(rec)
                     if uid_key:
                         have_uid.add(uid_key)
                     have_folder.add(dest.name.casefold())
@@ -638,12 +860,53 @@ def import_pack(
                 break
             uid_key = entry["unique_id"].casefold()
             folder_key = entry["folder"].casefold()
-            if only_missing and ((uid_key and uid_key in have_uid) or (folder_key and folder_key in have_folder)):
-                skipped.append({"folder": entry["folder"], "name": entry["name"], "reason": "already"})
-                continue
             if not entry["enabled"] and not include_disabled:
                 skipped.append({"folder": entry["folder"], "name": entry["name"], "reason": "disabled"})
                 continue
+            local_m = local_by_uid.get(uid_key) if uid_key else None
+            if local_m is None and not uid_key:
+                local_m = local_by_folder.get(folder_key) if folder_key else None
+            target_version = str(entry.get("version") or "").strip()
+            local_ver = str((local_m or {}).get("version") or "").strip()
+            outdated = bool(
+                local_m and target_version and local_ver
+                and analysis.compare_versions(local_ver, target_version) < 0
+            )
+            state_changed = bool(
+                local_m and bool(local_m.get("enabled")) != bool(entry["enabled"])
+            )
+            if only_missing and local_m and not outdated:
+                if not state_changed:
+                    skipped.append({"folder": entry["folder"], "name": entry["name"], "reason": "already"})
+                    continue
+                # 审计 #10 + #2：本地已禁用、清单要求启用（或反过来）时按清单调整启停，
+                # 不重新下载也能把状态改对，并在结果里明确说明。
+                res = mods_mod.set_enabled(game_path, local_m["folder"], bool(entry["enabled"]), mods_root)
+                if not res.get("ok"):
+                    errors.append("%s：调整启用状态失败：%s" % (entry["name"] or entry["folder"] or "?", res.get("error") or "未知错误"))
+                    continue
+                installed.append(
+                    {
+                        "folder": local_m["folder"],
+                        "name": entry["name"] or local_m.get("name") or local_m["folder"],
+                        "unique_id": entry["unique_id"] or local_m.get("unique_id") or "",
+                        "version": local_ver or target_version,
+                        "enabled": bool(entry["enabled"]),
+                        "state_updated": True,
+                        "enabled_changed": True,
+                        "previous_enabled": bool(local_m.get("enabled")),
+                    }
+                )
+                warnings.append(
+                    "%s 的启用状态已按清单调整：%s"
+                    % (entry["name"] or local_m["folder"], "启用" if entry["enabled"] else "禁用")
+                )
+                continue
+            if outdated:
+                warnings.append(
+                    "%s 本地版本 %s 旧于清单版本 %s，已加入下载更新队列"
+                    % (entry["name"] or entry["folder"] or "?", local_ver or "未知", target_version)
+                )
             nexus_id = entry["nexus_id"]
             cf_id = entry["cf_id"]
             source = entry["source"]
@@ -664,6 +927,9 @@ def import_pack(
             p = _pending_from_entry(entry)
             p["source"] = "curseforge" if use_cf else "nexus"
             p["fallback_source"] = fallback
+            if outdated:
+                p["updated"] = True
+                p["previous_version"] = local_ver
             pending.append(p)
             _call_progress(progress, idx, total, entry["name"] or entry["folder"])
 
@@ -687,4 +953,7 @@ def import_pack(
         "errors": errors,
         "warnings": warnings,
         "unlisted": unlisted,
+        "duplicates": duplicates,
+        "missing_dependencies": missing_dependencies,
+        "report": report,
     }

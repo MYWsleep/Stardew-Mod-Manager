@@ -2035,7 +2035,7 @@ function bindEvents() {
   $("#disc-ok").addEventListener("click", async (e) => {
     if (e.currentTarget.disabled) return;
     await safeApi("ack_disclaimer");
-    if (S.about) S.about.acked = S.about.version;
+    if (S.about) S.about.acked = S.about.disclaimer_version || S.about.version;
     closeDisclaimer();
   });
   const langSeg = $("#lang-seg");
@@ -2289,7 +2289,7 @@ async function showDisclaimer(force) {
   if (!mask) return;
   const info = S.about || await loadAbout();
   if (!info) return;
-  if (!force && info.acked && info.acked === info.version) return;
+  if (!force && info.acked && info.acked === (info.disclaimer_version || info.version)) return;
   renderDisclaimer(info);
   const btn = $("#disc-ok");
   const tip = $("#disc-tip");

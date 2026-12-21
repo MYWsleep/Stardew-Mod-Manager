@@ -34,8 +34,8 @@ body:
     id: app_version
     attributes:
       label: Manager version
-      description: Shown under Settings → About, e.g. 2.0.10.
-      placeholder: 2.0.10
+      description: Shown under Settings → About, e.g. 2.0.11.
+      placeholder: 2.0.11
     validations:
       required: true
 

@@ -5,8 +5,8 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "星露谷物语 Mod 管理器"
-!define APP_VER "2.0.10"
-!define APP_VER4 "2.0.10.0"
+!define APP_VER "2.0.11"
+!define APP_VER4 "2.0.11.0"
 !define APP_EXE "StardewModManager.exe"
 !define PUBLISHER "MYW"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StardewModManager"

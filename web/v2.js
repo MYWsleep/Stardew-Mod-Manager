@@ -8,7 +8,7 @@
   "use strict";
 
   // 版本标记：--selftest 用它确认 v2 脚本真的加载并执行了（而不是 404 或被 CSP 拦掉）
-  window.__SMM_V2__ = "2.0.10";
+  window.__SMM_V2__ = "2.0.11";
 
   var q = function (s, r) { return (r || document).querySelector(s); };
   var qa = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -271,11 +271,21 @@
           toast("导出完成：" + (t.path || "").split(/[\\/]/).pop() + "（" + fmtSize(t.size) + "）", "ok");
           q("#v2-pack-export-note").innerHTML =
             "<b>已导出：</b>" + esc(t.path || "") + "<br>包含 " + (t.mods || 0) + " 个模组" +
-            (t.files ? "、" + t.files + " 个文件" : "");
+            (t.files ? "、" + t.files + " 个文件" : "") +
+            ((t.warnings && t.warnings.length) ?
+              '<div style="margin-top:8px;color:#ffcf70"><b>注意：</b><br>' +
+              t.warnings.map(function (w) { return esc(w); }).join("<br>") + "</div>" : "");
         } else if (r && r.cancelled) {
           /* 用户在保存框点了取消 */
         } else {
           toast((r && r.error) || "导出失败", "err");
+          var tr = (r && r.task && r.task.result) || {};
+          var ew = (r && r.warnings) || tr.warnings || [];
+          if (ew.length) {
+            q("#v2-pack-export-note").innerHTML = '<div style="color:#ff8f80"><b>导出失败：</b>' +
+              esc((r && r.error) || "") + (tr.limits ? "" : "") + "<br>" +
+              ew.map(function (w) { return esc(w); }).join("<br>") + "</div>";
+          }
         }
       });
     });
@@ -293,6 +303,147 @@
     if (packPreview) paintPackPreview(packPreview);
   }
 
+  function packSourceLabel(m, hasFiles) {
+    var cf = Number(m.cf_id || 0);
+    var cff = Number(m.cf_file_id || 0);
+    if (String(m.source || "") === "curseforge" && cf > 0) {
+      return "CurseForge #" + cf + (cff ? " / 文件 " + cff : "");
+    }
+    if (Number(m.nexus_id || 0) > 0) return "Nexus #" + m.nexus_id;
+    if (cf > 0) return "CurseForge #" + cf + (cff ? " / 文件 " + cff : "");
+    return hasFiles ? "无来源 ID（用包内文件）" : "无来源 ID（无法自动下载）";
+  }
+
+  function packIssueHtml(r) {
+    var out = "";
+    var issues = (r.report && r.report.issues) || [];
+    var errors = r.errors || [];
+    var missing = issues.filter(function (i) { return i.kind === "missing_dependency"; });
+    var optional = issues.filter(function (i) { return i.kind === "missing_optional"; });
+    var other = issues.filter(function (i) {
+      return i.kind !== "missing_dependency" && i.kind !== "missing_optional" &&
+        (i.severity === "error" || i.severity === "warn");
+    });
+    var warns = (r.warnings || []).filter(function (w) {
+      return String(w).indexOf("缺少前置：") !== 0;
+    });
+    if (errors.length) {
+      out += '<div class="v2-hint" style="color:#ff8f80;margin-top:8px"><b>清单错误（这些条目不会导入）：</b><br>' +
+        errors.map(function (e) { return esc(e); }).join("<br>") + "</div>";
+    }
+    if (missing.length) {
+      out += '<div class="v2-hint" style="color:#ff8f80;margin-top:8px"><b>缺少前置（' + missing.length + '）：</b><br>' +
+        missing.map(function (i) { return esc(i.detail || ((i.mods || []).join("、") + " 需要 " + (i.missing || ""))); }).join("<br>") + "</div>";
+    }
+    if (optional.length) {
+      out += '<div class="v2-hint" style="margin-top:8px"><b>可选联动没装（不影响运行）：</b><br>' +
+        optional.map(function (i) { return esc(i.detail || i.missing || ""); }).join("<br>") + "</div>";
+    }
+    if (other.length) {
+      out += '<div class="v2-hint" style="color:#ffcf70;margin-top:8px"><b>依赖/冲突提示：</b><br>' +
+        other.map(function (i) { return esc(i.detail || i.title || ""); }).join("<br>") + "</div>";
+    }
+    if (warns.length) {
+      out += '<div class="v2-hint" style="color:#ffcf70;margin-top:8px"><b>注意：</b><br>' +
+        warns.map(function (w) { return esc(w); }).join("<br>") + "</div>";
+    }
+    return out;
+  }
+
+  function packRunHtml(t) {
+    var r = (t && t.result) || {};
+    var status = String(r.status || (t && t.status === "error" ? "error" : (t && t.status) || ""));
+    var title = status === "ok" ? "导入完成" : status === "partial" ? "导入部分完成" :
+      status === "cancelled" ? "导入已取消" : "导入失败";
+    var installed = r.installed || [];
+    var skipped = r.skipped || [];
+    var pending = r.pending || [];
+    var errors = r.errors || [];
+    var missing = r.missing_dependencies || [];
+    var warnings = r.warnings || [];
+    var skipText = { already: "已装且不是旧版本，跳过", disabled: "清单里是禁用状态，跳过" };
+    var h = '<div class="v2-card" style="background:var(--bg-2)"><h3>' + title + "</h3>" +
+      '<p class="v2-sub">' +
+        (r.meta && r.meta.name ? "整合包 " + esc(r.meta.name) + "　·　" : "") +
+        "直接安装 " + installed.length + " 个 · 跳过 " + skipped.length + " 个 · 排队下载 " + pending.length +
+        " 个 · 缺前置 " + missing.length + " 个 · 错误 " + errors.length + " 条" +
+      "</p>";
+    if (errors.length) {
+      h += '<div class="v2-hint" style="color:#ff8f80"><b>错误：</b><br>' +
+        errors.map(function (e) { return esc(e); }).join("<br>") + "</div>";
+    }
+    if (missing.length) {
+      h += '<div class="v2-hint" style="color:#ff8f80"><b>缺少前置：</b><br>' +
+        missing.map(function (m) { return esc(m.detail || ((m.mod || "") + " 需要 " + (m.missing || ""))); }).join("<br>") + "</div>";
+    }
+    if (installed.length) {
+      h += '<div class="v2-hint" style="margin-top:8px"><b>已处理：</b><br>' +
+        installed.map(function (i) {
+          var tag = "";
+          if (i.updated) tag += "（由 " + (i.previous_version || "旧版") + " 更新）";
+          if (i.state_updated || i.enabled_changed) {
+            tag += "（启停已按清单调整为" + (i.enabled ? "启用" : "禁用") + "）";
+          }
+          return esc((i.name || i.folder || "?") + (i.version ? " v" + i.version : "") + tag);
+        }).join("<br>") + "</div>";
+    }
+    if (pending.length) {
+      h += '<div class="v2-hint" style="margin-top:8px"><b>已加入下载队列（进度见「下载」页）：</b><br>' +
+        pending.map(function (p) {
+          return esc((p.name || p.folder || "?") + (p.version ? " v" + p.version : "") +
+            " · " + packSourceLabel(p, !!r.has_files));
+        }).join("<br>") + "</div>";
+    }
+    if (skipped.length) {
+      h += '<div class="v2-hint" style="margin-top:8px"><b>已跳过：</b><br>' +
+        skipped.map(function (s) {
+          return esc((s.name || s.folder || "?") + " — " + (skipText[s.reason] || s.reason || "已存在"));
+        }).join("<br>") + "</div>";
+    }
+    if (warnings.length) {
+      h += '<div class="v2-hint" style="color:#ffcf70;margin-top:8px"><b>提示：</b><br>' +
+        warnings.map(function (w) { return esc(w); }).join("<br>") + "</div>";
+    }
+    if (!installed.length && !pending.length && !errors.length && !skipped.length && !missing.length) {
+      h += '<div class="v2-hint">没有需要处理的条目。</div>';
+    }
+    h += '<div class="v2-hint" style="margin-top:10px">回「我的 Mod」刷新即可看到最新状态。</div></div>';
+    return h;
+  }
+
+  function pollPackTask(taskId, host) {
+    var tries = 0;
+    function tick() {
+      call("task_status", taskId).then(function (st) {
+        if (!host || !host.isConnected) return;
+        var t = st && st.ok ? st.task : null;
+        if (!t) {
+          host.innerHTML = '<div class="v2-hint" style="color:#ff8f80">读取导入结果失败：' +
+            esc((st && st.error) || "任务不存在") + "</div>";
+          return;
+        }
+        if (["queued", "running", "waiting"].indexOf(t.status) >= 0 && tries < 2400) {
+          tries++;
+          host.innerHTML = '<div class="v2-hint">正在导入… ' + esc(t.sub && t.sub.label ? t.sub.label : "") + "</div>";
+          setTimeout(tick, 500);
+          return;
+        }
+        if (["queued", "running", "waiting"].indexOf(t.status) >= 0) {
+          host.innerHTML = '<div class="v2-hint">导入仍在进行，请到「下载」页查看进度。</div>';
+          return;
+        }
+        host.innerHTML = packRunHtml(t);
+        var finalStatus = t.result && t.result.status;
+        if (t.status === "ok") {
+          toast(finalStatus === "partial" ? "导入完成，但有部分条目需要注意" : "导入完成", "ok");
+        } else if (t.status === "error") {
+          toast(t.error || "导入失败", "err");
+        }
+      });
+    }
+    tick();
+  }
+
   function paintPackPreview(r) {
     var host = q("#v2-pack-preview");
     if (!host) return;
@@ -301,13 +452,19 @@
     var rows = (r.mods || []).map(function (m) {
       var cls = "v2-st-" + (m.state || "missing");
       var label = m.state === "installed" ? "已装" : m.state === "outdated" ? "版本旧" : "缺";
+      var localOn = m.state === "missing" ? "—" : (m.local_enabled ? "启用" : "禁用");
+      if (m.state !== "missing" && m.enabled_mismatch) localOn += "（与清单不同）";
       return "<tr>" +
         "<td>" + esc(m.name || m.unique_id || m.folder) + "</td>" +
         '<td class="' + cls + '">' + label + "</td>" +
-        "<td>" + esc(m.version || "") + "</td>" +
-        "<td>" + esc(m.local_version || "—") + "</td>" +
+        "<td>" + esc(packSourceLabel(m, !!r.has_files)) + "</td>" +
+        "<td>" + (m.enabled ? "启用" : "禁用") + "</td>" +
+        "<td>" + esc(localOn) + "</td>" +
+        "<td>" + esc(m.version || "") + " / " + esc(m.local_version || "—") + "</td>" +
         "</tr>";
     }).join("");
+    var disabledStat = st.disabled_local ?
+      '<div class="v2-stat warn"><div class="v2-k">本地禁用</div><div class="v2-v">' + st.disabled_local + "</div></div>" : "";
 
     host.innerHTML = '' +
       '<div class="v2-card" style="background:var(--bg-2)">' +
@@ -322,17 +479,19 @@
           '<div class="v2-stat good"><div class="v2-k">已装</div><div class="v2-v">' + (st.installed || 0) + "</div></div>" +
           '<div class="v2-stat warn"><div class="v2-k">版本旧</div><div class="v2-v">' + (st.outdated || 0) + "</div></div>" +
           '<div class="v2-stat bad"><div class="v2-k">缺</div><div class="v2-v">' + (st.missing || 0) + "</div></div>" +
+          disabledStat +
         "</div>" +
+        packIssueHtml(r) +
         '<div class="v2-form" style="margin-top:12px">' +
           '<button class="btn primary" id="v2-pack-do">导入这份</button>' +
           '<button class="btn ghost" id="v2-pack-cancel">不用了</button>' +
           '<span style="font-size:11.5px;color:var(--text-mute)">' +
-            (r.has_files ? "会直接解压到当前实例" : "缺的会按 Nexus ID 排队下载") +
+            (r.has_files ? "会直接解压到当前实例" : "缺的会按来源 ID 排队下载") +
           "</span>" +
         "</div>" +
         '<div class="v2-scroll" style="margin-top:12px"><table class="v2-table">' +
-          "<thead><tr><th>模组</th><th>状态</th><th>包内版本</th><th>本地版本</th></tr></thead>" +
-          "<tbody>" + (rows || '<tr><td colspan="4">清单是空的</td></tr>') + "</tbody>" +
+          "<thead><tr><th>模组</th><th>状态</th><th>来源</th><th>清单启停</th><th>本地启停</th><th>包内 / 本地版本</th></tr></thead>" +
+          "<tbody>" + (rows || '<tr><td colspan="6">清单是空的</td></tr>') + "</tbody>" +
         "</table></div>" +
       "</div>";
 
@@ -347,10 +506,11 @@
       b.disabled = true;
       b.textContent = "导入中…";
       call("modpack_import", r.path, only).then(function (res) {
-        if (res && res.ok) {
-          toast("开始导入，进度见「下载」页", "ok");
+        if (res && res.ok && res.task && res.task.id) {
+          toast("开始导入，结果会显示在这里", "ok");
           packPreview = null;
-          host.innerHTML = '<div class="v2-hint">已提交导入任务。装完回「我的 Mod」刷新即可。</div>';
+          host.innerHTML = '<div class="v2-hint">已提交导入任务，正在处理…</div>';
+          pollPackTask(res.task.id, host);
         } else {
           b.disabled = false;
           b.textContent = "导入这份";
